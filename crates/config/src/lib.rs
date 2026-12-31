@@ -87,6 +87,7 @@ pub struct Length {
 pub struct Audio {
     pub pc_sound: bool,
     pub microphone: bool,
+    pub voice_chat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

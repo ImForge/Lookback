@@ -4,6 +4,8 @@
 //! nothing plays, nothing arrives at all. [`Timeline`] turns those pieces into
 //! one stream without holes, so that sound and picture stay lined up.
 
+#[cfg(windows)]
+mod program;
 mod timeline;
 #[cfg(windows)]
 mod win;

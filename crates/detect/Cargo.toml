@@ -18,6 +18,7 @@ toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 lookback-capture.workspace = true
+tracing.workspace = true
 windows = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp"] }
 
 [target.'cfg(windows)'.dev-dependencies]

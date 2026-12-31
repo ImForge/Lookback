@@ -10,7 +10,6 @@
 
 In this order, unless someone needs a later one badly:
 
-- Voice chat on a sound track of its own
 - Record a whole monitor
 - Keep recording for a few seconds after the hotkey, for moments that are not over yet
 - Settings per game

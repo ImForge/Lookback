@@ -270,6 +270,13 @@ impl Settings {
                 ui,
                 "It gets its own sound track, so you can mute it later in a video editor.",
             );
+            ui.checkbox(&mut audio.voice_chat, "Keep voice chat apart");
+            note(
+                ui,
+                "Adds two sound tracks: one with only voice chat, and one with everything else. \
+                 In a video editor you can then use the game without your friends, or the other \
+                 way around. Works with Discord, TeamSpeak, Mumble and others.",
+            );
         });
     }
 

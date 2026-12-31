@@ -15,6 +15,7 @@ workspace = true
 lookback-audio.workspace = true
 lookback-buffer.workspace = true
 lookback-capture.workspace = true
+lookback-detect.workspace = true
 lookback-encode.workspace = true
 lookback-mux.workspace = true
 thiserror.workspace = true

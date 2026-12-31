@@ -13,15 +13,22 @@ use crate::Games;
 pub fn find_running(games: &Games) -> lookback_capture::Result<Option<(String, WindowInfo)>> {
     let programs = running_programs()?;
     let found = list_windows()?.into_iter().find_map(|window| {
-        let exe = programs.get(&window.process_id)?;
+        let exe = &programs.get(&window.process_id)?.exe;
         let name = games.recognise(exe, &window.title)?.to_owned();
         Some((name, window))
     });
     Ok(found)
 }
 
-/// The program file name of every running process, by process id.
-fn running_programs() -> Result<HashMap<u32, String>> {
+pub struct Program {
+    /// The name of its file.
+    pub exe: String,
+    /// The process that started it.
+    pub parent: u32,
+}
+
+/// Every running process, by process id.
+pub fn running_programs() -> Result<HashMap<u32, Program>> {
     let mut programs = HashMap::new();
     // SAFETY: `entry` has its size filled in, as Windows requires, and the
     // snapshot is closed once.
@@ -37,7 +44,10 @@ fn running_programs() -> Result<HashMap<u32, String>> {
             let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
             programs.insert(
                 entry.th32ProcessID,
-                String::from_utf16_lossy(&name[..length]),
+                Program {
+                    exe: String::from_utf16_lossy(&name[..length]),
+                    parent: entry.th32ParentProcessID,
+                },
             );
             more = Process32NextW(snapshot, &mut entry);
         }
@@ -55,7 +65,7 @@ mod tests {
         let programs = running_programs().unwrap();
         let own = std::env::current_exe().unwrap();
         assert_eq!(
-            programs[&std::process::id()].as_str(),
+            programs[&std::process::id()].exe.as_str(),
             own.file_name().unwrap().to_str().unwrap()
         );
     }

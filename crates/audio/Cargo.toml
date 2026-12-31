@@ -1,6 +1,6 @@
 [package]
 name = "lookback-audio"
-description = "Records PC sound and the microphone as one steady stream"
+description = "Records PC sound, single programs and the microphone as steady streams"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,3 +19,4 @@ windows = { workspace = true, features = [
     "Win32_System_Performance",
     "Win32_System_Variant",
 ] }
+windows-core.workspace = true

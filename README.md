@@ -32,6 +32,8 @@ The commands print into the window you typed them in, but PowerShell does not wa
 
 Clips have the PC's sound. Turn on the microphone on the Sound page, or add `--mic` to `record`, to record your voice too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
 
+"Keep voice chat apart" on the Sound page adds two more tracks: one with only voice chat, such as Discord, and one with everything except that. The first track still has both, so clips sound right everywhere.
+
 Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --help` lists options for a single run.
 
 ## Games
@@ -76,8 +78,8 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | Folder | What it does |
 | --- | --- |
 | `crates/capture` | Finds windows and grabs their frames from the graphics card |
-| `crates/detect` | Recognises running games |
-| `crates/audio` | Records PC sound and the microphone as one steady stream |
+| `crates/detect` | Recognises running games and voice chat apps |
+| `crates/audio` | Records PC sound, single programs and the microphone as steady streams |
 | `crates/encode` | Compresses frames to H.264 with the graphics card, or in software without one, and sound to AAC |
 | `crates/buffer` | Keeps the last seconds of compressed video and sound in memory |
 | `crates/mux` | Writes compressed video and sound into an MP4 file, and cuts such files |

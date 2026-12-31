@@ -5,6 +5,7 @@ use std::{
 };
 
 use lookback_audio::{Capture, Source, Timeline};
+use lookback_detect::voice_chat;
 use lookback_encode::AacEncoder;
 
 use crate::{Result, Shared, clock::Clock};
@@ -19,15 +20,41 @@ const LATEST_ARRIVAL: Duration = Duration::from_millis(300);
 /// How often to look for a new or changed device.
 const CHECK_DEVICE_EVERY: Duration = Duration::from_secs(2);
 
-/// Records one source until told to stop.
+/// What ends up on one sound track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Track {
+    PcSound,
+    Microphone,
+    VoiceChat,
+    /// Everything except voice chat.
+    Rest,
+}
+
+impl Track {
+    /// Where to find this sound right now. `None` if there is nothing to
+    /// record, which happens when no voice chat app is open.
+    fn source(self) -> Option<Source> {
+        match self {
+            Self::PcSound => Some(Source::PcSound),
+            Self::Microphone => Some(Source::Microphone),
+            Self::VoiceChat => voice_chat().map(Source::Program),
+            // Without such an app, leave out Lookback's own short sounds.
+            Self::Rest => Some(Source::AllExcept(
+                voice_chat().unwrap_or(std::process::id()),
+            )),
+        }
+    }
+}
+
+/// Records one track until told to stop.
 ///
 /// Problems with a device never end the recording. The track is silent until
 /// the device works again or another one takes its place.
-pub fn run(source: Source, track: usize, clock: Clock, shared: &Shared) -> Result<()> {
+pub fn run(track: Track, place: usize, clock: Clock, shared: &Shared) -> Result<()> {
     let mut encoder = AacEncoder::new()?;
     let mut timeline = Timeline::default();
     let mut packets = Vec::new();
-    let mut device = Device::new(source);
+    let mut device = Device::new(track);
 
     while !shared.stop.load(Ordering::Relaxed) {
         device.read(clock, &mut timeline);
@@ -38,7 +65,7 @@ pub fn run(source: Source, track: usize, clock: Clock, shared: &Shared) -> Resul
         if !packets.is_empty() {
             let mut recording = shared.recording();
             for packet in packets.drain(..) {
-                recording.sound[track].buffer.push(packet);
+                recording.sound[place].buffer.push(packet);
             }
         }
         thread::sleep(COLLECT_EVERY);
@@ -46,9 +73,11 @@ pub fn run(source: Source, track: usize, clock: Clock, shared: &Shared) -> Resul
     Ok(())
 }
 
-/// The default device, reopened whenever that is needed.
+/// The device or program to record, reopened whenever that is needed.
 struct Device {
-    source: Source,
+    track: Track,
+    /// Where `capture` gets its sound.
+    source: Option<Source>,
     capture: Option<Capture>,
     checked: Instant,
     /// So the log gets one line per problem and not one every two seconds.
@@ -56,9 +85,10 @@ struct Device {
 }
 
 impl Device {
-    fn new(source: Source) -> Self {
+    fn new(track: Track) -> Self {
         let mut device = Self {
-            source,
+            track,
+            source: track.source(),
             capture: None,
             checked: Instant::now(),
             reported: false,
@@ -68,14 +98,17 @@ impl Device {
     }
 
     fn open(&mut self) {
-        match Capture::start(self.source) {
+        let Some(source) = self.source else {
+            return;
+        };
+        match Capture::start(source) {
             Ok(capture) => {
-                tracing::info!(source = ?self.source, "recording sound");
+                tracing::info!(track = ?self.track, "recording sound");
                 self.capture = Some(capture);
                 self.reported = false;
             }
             Err(error) if !self.reported => {
-                tracing::warn!(source = ?self.source, %error, "no sound device, trying again");
+                tracing::warn!(track = ?self.track, %error, "no sound device, trying again");
                 self.reported = true;
             }
             Err(_) => {}
@@ -85,7 +118,10 @@ impl Device {
     fn read(&mut self, clock: Clock, timeline: &mut Timeline) {
         if self.checked.elapsed() >= CHECK_DEVICE_EVERY {
             self.checked = Instant::now();
-            if self.capture.as_ref().is_none_or(Capture::is_outdated) {
+            let source = self.track.source();
+            let moved = source != self.source;
+            if moved || self.capture.as_ref().is_none_or(Capture::is_outdated) {
+                self.source = source;
                 self.capture = None;
                 self.open();
             }
@@ -100,7 +136,7 @@ impl Device {
             }
         });
         if let Err(error) = result {
-            tracing::warn!(source = ?self.source, %error, "sound device stopped");
+            tracing::warn!(track = ?self.track, %error, "sound device stopped");
             self.capture = None;
         }
     }

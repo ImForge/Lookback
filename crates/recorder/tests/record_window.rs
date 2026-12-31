@@ -145,6 +145,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         max_height: 2160,
         cursor: false,
         pc_sound: true,
+        voice_chat: false,
         microphone: false,
     };
     let recorder = Recorder::start(&window, settings).unwrap();

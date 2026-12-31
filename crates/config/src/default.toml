@@ -51,6 +51,10 @@ lengths = [
 pc_sound = true
 # Record the microphone, as a second sound track.
 microphone = false
+# Record voice chat, such as Discord, as a sound track of its own. Everything
+# except voice chat gets another one, so you can choose in an editor. The first
+# track still has both. Needs Windows 10 version 2004 or newer.
+voice_chat = false
 
 [notifications]
 # Show a Windows notification when a clip is saved, or could not be saved.

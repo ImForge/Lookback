@@ -25,10 +25,10 @@ use std::{
 };
 
 use clock::Clock;
-use lookback_audio::Source;
 use lookback_buffer::{Packet, RingBuffer};
 use lookback_capture::WindowInfo;
 use lookback_mux::{Audio, Video};
+use sound::Track;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -63,6 +63,9 @@ pub struct Settings {
     pub pc_sound: bool,
     /// Record the microphone, as a track of its own.
     pub microphone: bool,
+    /// Record voice chat apps as a track of their own, and everything except
+    /// them as another one.
+    pub voice_chat: bool,
 }
 
 /// Sound is kept this much longer than video, because a clip's video can start
@@ -166,13 +169,15 @@ impl Recorder {
     /// Starts recording. Returns once capture and video encoding both work.
     pub fn start(window: &WindowInfo, settings: Settings) -> Result<Self> {
         // Many players only play the first sound track, so PC sound comes first.
-        let sources: Vec<(Source, &str)> = [
-            (settings.pc_sound, Source::PcSound, "PC sound"),
-            (settings.microphone, Source::Microphone, "Microphone"),
+        let tracks: Vec<(Track, &str)> = [
+            (settings.pc_sound, Track::PcSound, "PC sound"),
+            (settings.microphone, Track::Microphone, "Microphone"),
+            (settings.voice_chat, Track::VoiceChat, "Voice chat"),
+            (settings.voice_chat, Track::Rest, "Without voice chat"),
         ]
         .into_iter()
         .filter(|(wanted, ..)| *wanted)
-        .map(|(_, source, name)| (source, name))
+        .map(|(_, track, name)| (track, name))
         .collect();
 
         let shared = Arc::new(Shared {
@@ -181,7 +186,7 @@ impl Recorder {
                 width: 0,
                 height: 0,
                 parameter_sets: Vec::new(),
-                sound: sources
+                sound: tracks
                     .iter()
                     .map(|&(_, name)| SoundTrack {
                         name,
@@ -204,15 +209,15 @@ impl Recorder {
                     .inspect_err(|error| tracing::error!(%error, "recording stopped"))
             }
         });
-        let sound = sources
+        let sound = tracks
             .into_iter()
             .enumerate()
-            .map(|(track, (source, _))| {
+            .map(|(place, (track, _))| {
                 let shared = shared.clone();
                 thread::spawn(move || {
                     // Video without sound is better than no video.
-                    if let Err(error) = sound::run(source, track, clock, &shared) {
-                        tracing::error!(?source, %error, "recording without this sound");
+                    if let Err(error) = sound::run(track, place, clock, &shared) {
+                        tracing::error!(?track, %error, "recording without this sound");
                     }
                 })
             })

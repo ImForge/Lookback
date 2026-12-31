@@ -9,7 +9,7 @@ use windows::Win32::{
 };
 use windows::core::Result;
 
-use crate::{CHANNELS, SAMPLE_RATE};
+use crate::{CHANNELS, SAMPLE_RATE, program};
 
 /// How much sound Windows keeps for us, in units of 100 nanoseconds (200 ms).
 /// We only miss something if we fall this far behind.
@@ -21,6 +21,11 @@ pub enum Source {
     PcSound,
     /// The default microphone.
     Microphone,
+    /// What one program plays, together with the programs it started. It is
+    /// named by its process id.
+    Program(u32),
+    /// Everything except that.
+    AllExcept(u32),
 }
 
 /// The time since the PC started, on the clock that Windows also uses to say
@@ -39,13 +44,16 @@ pub fn system_time() -> Duration {
 /// A running recording of one sound device.
 pub struct Capture {
     source: Source,
-    device_id: String,
+    /// `None` for programs, which are recorded on whatever device they use.
+    device_id: Option<String>,
     client: IAudioClient,
     reader: IAudioCaptureClient,
 }
 
 impl Capture {
-    /// Starts recording the device that is the default right now.
+    /// Starts recording. For a device, that is the default one right now.
+    ///
+    /// Recording programs needs Windows 10 version 2004 or newer.
     pub fn start(source: Source) -> Result<Self> {
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -59,7 +67,7 @@ impl Capture {
         // Let Windows convert from whatever format the device uses.
         let mut flags =
             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        if source == Source::PcSound {
+        if source != Source::Microphone {
             // "Loopback" records what a speaker plays.
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
@@ -68,8 +76,15 @@ impl Capture {
         // before anything else is asked of it.
         unsafe {
             CoIncrementMTAUsage()?;
-            let device = default_device(source)?;
-            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            let (client, device_id) = match source {
+                Source::PcSound | Source::Microphone => {
+                    let device = default_device(source)?;
+                    let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+                    (client, Some(device_id(&device)?))
+                }
+                Source::Program(id) => (program::client(id, true)?, None),
+                Source::AllExcept(id) => (program::client(id, false)?, None),
+            };
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 flags,
@@ -82,7 +97,7 @@ impl Capture {
             client.Start()?;
             Ok(Self {
                 source,
-                device_id: device_id(&device)?,
+                device_id,
                 client,
                 reader,
             })
@@ -127,9 +142,12 @@ impl Capture {
     /// Whether the person has since switched to another device, for example by
     /// plugging in headphones.
     pub fn is_outdated(&self) -> bool {
+        let Some(old) = &self.device_id else {
+            return false;
+        };
         // SAFETY: COM was started in `start`.
         let current = unsafe { default_device(self.source).and_then(|d| device_id(&d)) };
-        current.is_ok_and(|id| id != self.device_id)
+        current.is_ok_and(|id| id != *old)
     }
 }
 
@@ -144,8 +162,8 @@ impl Drop for Capture {
 /// COM must be running.
 unsafe fn default_device(source: Source) -> Result<IMMDevice> {
     let flow = match source {
-        Source::PcSound => eRender,
         Source::Microphone => eCapture,
+        _ => eRender,
     };
     // SAFETY: the caller started COM.
     unsafe {

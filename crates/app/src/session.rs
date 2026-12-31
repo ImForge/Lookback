@@ -23,6 +23,7 @@ pub fn start(window: &WindowInfo, config: &Config) -> lookback_recorder::Result<
             cursor: config.capture.cursor,
             pc_sound: config.audio.pc_sound,
             microphone: config.audio.microphone,
+            voice_chat: config.audio.voice_chat,
         },
     )
 }
