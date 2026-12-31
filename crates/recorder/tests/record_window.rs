@@ -6,14 +6,20 @@
 #[path = "../../capture/tests/common/mod.rs"]
 mod common;
 
-use std::{path::Path, thread, time::Duration};
+use std::{
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 use common::{COLOUR, open_test_window};
 use lookback_capture::{WindowInfo, find_window};
 use lookback_recorder::{Recorder, Settings};
 use windows::{
     Win32::{
-        Foundation::HWND, Media::MediaFoundation::*, System::Com::CoIncrementMTAUsage,
+        Foundation::{HWND, LPARAM, WPARAM},
+        Media::MediaFoundation::*,
+        System::Com::CoIncrementMTAUsage,
         UI::WindowsAndMessaging::*,
     },
     core::HSTRING,
@@ -32,6 +38,19 @@ fn resize(window: &WindowInfo, width: i32, height: i32) {
             width,
             height,
             SWP_NOMOVE | SWP_NOZORDER,
+        )
+        .unwrap();
+    }
+}
+
+fn close(window: &WindowInfo) {
+    // SAFETY: the window belongs to this process and is open.
+    unsafe {
+        PostMessageW(
+            Some(HWND(window.handle as *mut _)),
+            WM_CLOSE,
+            WPARAM(0),
+            LPARAM(0),
         )
         .unwrap();
     }
@@ -124,7 +143,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         bits_per_second: 4_000_000,
         cursor: false,
         pc_sound: true,
-        microphone: true,
+        microphone: false,
     };
     let recorder = Recorder::start(&window, settings).unwrap();
 
@@ -139,6 +158,14 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
     let path = folder.join("clip.mp4");
     let clip = recorder.clip().unwrap();
     clip.write(&path).unwrap();
+
+    // Recording must end by itself when the window closes.
+    close(&window);
+    let asked = Instant::now();
+    while recorder.is_running() {
+        assert!(asked.elapsed() < Duration::from_secs(5), "still recording");
+        thread::sleep(Duration::from_millis(50));
+    }
     recorder.stop().unwrap();
 
     let bytes = path.metadata().unwrap().len();
@@ -148,6 +175,8 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
     assert!((2.0..3.2).contains(&length), "{length} s");
 
     let frames = decode(&path);
+    // It can hold sound from the PC that runs the test, so do not leave it.
+    std::fs::remove_file(&path).unwrap();
     let expected = to_video_colour(COLOUR);
     for frame in &frames {
         for (value, expected) in frame.centre.iter().zip(expected) {

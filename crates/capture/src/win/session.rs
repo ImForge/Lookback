@@ -24,6 +24,7 @@ use windows::{
             Direct3D11::IDirect3DDxgiInterfaceAccess,
             Graphics::Capture::IGraphicsCaptureItemInterop,
         },
+        UI::WindowsAndMessaging::IsWindow,
     },
     core::{Interface, factory},
 };
@@ -55,6 +56,9 @@ pub struct CaptureSession {
     device: IDirect3DDevice,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
+    /// Kept because Windows forgets our `Closed` handler once this is gone.
+    _item: GraphicsCaptureItem,
+    window: HWND,
     frame_ready: Receiver<()>,
     closed: Arc<AtomicBool>,
     pool_size: SizeInt32,
@@ -111,6 +115,8 @@ impl CaptureSession {
             device,
             pool,
             session,
+            _item: item,
+            window: HWND(window.handle as *mut _),
             frame_ready,
             closed,
             pool_size,
@@ -119,7 +125,9 @@ impl CaptureSession {
 
     /// Whether the window has been closed. No more frames will come.
     pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Relaxed)
+        // SAFETY: this accepts any handle, including one that is gone.
+        let exists = unsafe { IsWindow(Some(self.window)) }.as_bool();
+        !exists || self.closed.load(Ordering::Relaxed)
     }
 
     /// The newest frame that has arrived since the last call, if any. Older
