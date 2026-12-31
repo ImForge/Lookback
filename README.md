@@ -4,7 +4,7 @@ A lightweight, open source game clipper for Windows 10 and 11, written in Rust.
 
 Lookback will keep the last few seconds of your game in memory and save them as an MP4 when you press a hotkey. There is no account, no cloud and no upload.
 
-**Status:** early development. Right now it can list your open windows and save a frame of one as a PNG.
+**Status:** early development. It can record a window into memory and save the last seconds with a hotkey. There is no sound, game detection or tray icon yet.
 
 ## Try it
 
@@ -16,9 +16,14 @@ cargo run -p lookback -- windows
 
 # Save one frame of a window, using any part of its title
 cargo run -p lookback -- snapshot "notepad" -o notepad.png
+
+# Record a window, and save the last 30 seconds with Ctrl+Shift+F10
+cargo run --release -p lookback -- record "notepad"
 ```
 
-A minimized window cannot be captured, because Windows does not draw it.
+Clips go to `Videos\Lookback`. Run `cargo run -p lookback -- record --help` to change the length, quality, hotkey or folder.
+
+A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture.
 
 ## Anti-cheat
 
@@ -29,6 +34,10 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | Folder | What it does |
 | --- | --- |
 | `crates/capture` | Finds windows and grabs their frames from the graphics card |
+| `crates/encode` | Compresses frames to H.264 with the graphics card, or in software without one |
+| `crates/buffer` | Keeps the last seconds of compressed video in memory |
+| `crates/mux` | Writes compressed video into an MP4 file |
+| `crates/recorder` | Joins the parts above and saves clips |
 | `crates/app` | The `lookback` program |
 
 ## Working on it
@@ -41,7 +50,7 @@ cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
-On Windows, the tests open a small coloured window for a moment and capture it. On Linux, only the portable parts are built and tested.
+On Windows, the tests open a small coloured window, record it and check the saved clip. On Linux, only the portable parts are built and tested.
 
 ## Licence
 

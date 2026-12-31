@@ -4,6 +4,8 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use lookback_capture::{CaptureOptions, CaptureSession, Gpu, find_window, list_windows};
 
+use crate::record;
+
 /// A lightweight game clipper.
 #[derive(Parser)]
 #[command(version)]
@@ -27,9 +29,12 @@ enum Command {
         #[arg(long)]
         no_cursor: bool,
     },
+    /// Keep the last seconds of a window in memory and save them on a hotkey
+    Record(record::Options),
 }
 
 pub fn run() -> anyhow::Result<()> {
+    tracing_subscriber::fmt().with_target(false).init();
     match Cli::parse().command {
         Command::Windows => {
             for window in list_windows()? {
@@ -56,6 +61,7 @@ pub fn run() -> anyhow::Result<()> {
                 output.display()
             );
         }
+        Command::Record(options) => record::run(options)?,
     }
     Ok(())
 }

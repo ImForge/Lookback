@@ -28,10 +28,18 @@ impl Gpu {
     /// Opens the default graphics card, or Windows' software renderer (WARP)
     /// on machines that have none, such as virtual machines.
     pub fn new() -> Result<Self> {
-        Ok(Self::open(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| Self::open(D3D_DRIVER_TYPE_WARP))?)
+        // BGRA support is needed for capture, video support for encoding.
+        let capture = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        let video = capture | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+        Ok(Self::open(D3D_DRIVER_TYPE_HARDWARE, video)
+            .or_else(|_| Self::open(D3D_DRIVER_TYPE_WARP, video))
+            .or_else(|_| Self::open(D3D_DRIVER_TYPE_WARP, capture))?)
     }
 
-    fn open(driver: D3D_DRIVER_TYPE) -> windows::core::Result<Self> {
+    fn open(
+        driver: D3D_DRIVER_TYPE,
+        flags: D3D11_CREATE_DEVICE_FLAG,
+    ) -> windows::core::Result<Self> {
         let mut device = None;
         let mut context = None;
         // SAFETY: both output pointers are valid for the whole call.
@@ -40,8 +48,7 @@ impl Gpu {
                 None,
                 driver,
                 HMODULE::default(),
-                // Windows Graphics Capture requires BGRA support.
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -52,12 +59,21 @@ impl Gpu {
         let device: ID3D11Device = device.expect("device is set when the call succeeds");
         let context: ID3D11DeviceContext = context.expect("context is set when the call succeeds");
 
-        // Capture uses the device from its own thread, so ask D3D11 to lock.
+        // Capture and encoding use the device from their own threads, so ask
+        // D3D11 to lock.
         let threading: ID3D11Multithread = context.cast()?;
         // SAFETY: plain method call on a valid object.
         let _ = unsafe { threading.SetMultithreadProtected(true) };
 
         Ok(Self { device, context })
+    }
+
+    pub fn device(&self) -> &ID3D11Device {
+        &self.device
+    }
+
+    pub fn context(&self) -> &ID3D11DeviceContext {
+        &self.context
     }
 
     /// The same device, wrapped in the type the capture API expects.

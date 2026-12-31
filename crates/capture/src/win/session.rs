@@ -1,5 +1,9 @@
 use std::{
-    sync::mpsc::{Receiver, sync_channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, sync_channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -29,8 +33,9 @@ use crate::{Error, Image, Result};
 
 const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
-/// How many frames Windows may have waiting for us at once.
-const FRAMES_IN_POOL: i32 = 2;
+/// One frame that is being shown, one that is waiting for us, and one for
+/// Windows to draw into.
+const FRAMES_IN_POOL: i32 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureOptions {
@@ -51,6 +56,7 @@ pub struct CaptureSession {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     frame_ready: Receiver<()>,
+    closed: Arc<AtomicBool>,
     pool_size: SizeInt32,
 }
 
@@ -65,6 +71,13 @@ impl CaptureSession {
         // has closed.
         let item: GraphicsCaptureItem =
             unsafe { interop.CreateForWindow(HWND(window.handle as *mut _))? };
+
+        let closed = Arc::new(AtomicBool::new(false));
+        let on_close = closed.clone();
+        item.Closed(&TypedEventHandler::new(move |_, _| {
+            on_close.store(true, Ordering::Relaxed);
+            Ok(())
+        }))?;
 
         // The pool is a small set of textures that Windows draws into in turn.
         // "Free threaded" means it does not need a window message loop.
@@ -99,8 +112,24 @@ impl CaptureSession {
             pool,
             session,
             frame_ready,
+            closed,
             pool_size,
         })
+    }
+
+    /// Whether the window has been closed. No more frames will come.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+
+    /// The newest frame that has arrived since the last call, if any. Older
+    /// ones are thrown away. This never waits.
+    pub fn latest_frame(&mut self) -> Result<Option<GpuFrame>> {
+        let mut latest = None;
+        while let Some(frame) = self.take_frame()? {
+            latest = Some(frame);
+        }
+        Ok(latest)
     }
 
     /// Waits for the next frame.
@@ -172,6 +201,20 @@ pub struct GpuFrame {
 }
 
 impl GpuFrame {
+    /// The texture, which can be larger than the picture inside it. The
+    /// picture is the top left [`width`](Self::width) x [`height`](Self::height).
+    pub fn texture(&self) -> &ID3D11Texture2D {
+        &self.texture
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
     /// Copies the frame into normal memory. This waits for the GPU, so it
     /// suits screenshots and not recording.
     pub fn to_image(&self) -> Result<Image> {

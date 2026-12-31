@@ -1,0 +1,183 @@
+use std::{
+    sync::{atomic::Ordering, mpsc::Sender},
+    thread,
+    time::{Duration, Instant},
+};
+
+use lookback_capture::{CaptureOptions, CaptureSession, Gpu, WindowInfo};
+use lookback_encode::{MediaFoundation, VideoEncoder, VideoSettings};
+
+use crate::{Result, Settings, Shared};
+
+/// How long to wait for the window's first picture.
+const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(3);
+
+/// Larger windows are scaled down to this, the most that every hardware H.264
+/// encoder handles.
+const MAX_SIZE: (u32, u32) = (3840, 2160);
+
+const REPORT_EVERY: Duration = Duration::from_secs(10);
+
+/// Records until told to stop or until the window closes.
+pub fn run(
+    window: &WindowInfo,
+    settings: Settings,
+    shared: &Shared,
+    ready: Sender<()>,
+) -> Result<()> {
+    let gpu = Gpu::new()?;
+    let options = CaptureOptions {
+        cursor: settings.cursor,
+    };
+    let mut session = CaptureSession::start(&gpu, window, options)?;
+    let mut frame = session.next_frame(FIRST_FRAME_LIMIT)?;
+
+    let (width, height) = video_size(frame.width(), frame.height());
+    let mut encoder: Box<dyn VideoEncoder> = Box::new(MediaFoundation::new(
+        &gpu,
+        VideoSettings {
+            width,
+            height,
+            fps: settings.fps,
+            bits_per_second: settings.bits_per_second,
+        },
+    )?);
+    tracing::info!(width, height, encoder = encoder.name(), "recording");
+    {
+        let mut recording = shared.recording();
+        recording.width = width as u16;
+        recording.height = height as u16;
+    }
+    let _ = ready.send(());
+
+    // Windows only sends a picture when the window changes, but a video should
+    // have a steady frame rate. So follow a clock, and when nothing changed,
+    // encode the last picture again. That costs almost nothing.
+    let start = Instant::now();
+    let mut number = 0;
+    let mut packets = Vec::new();
+    let mut stats = Stats::new(start);
+    while !shared.stop.load(Ordering::Relaxed) && !session.is_closed() {
+        let time = frame_time(number, settings.fps);
+        thread::sleep((start + time).saturating_duration_since(Instant::now()));
+
+        if let Some(newer) = session.latest_frame()? {
+            frame = newer;
+        }
+        let began = Instant::now();
+        let accepted = encoder.encode(&frame, time, &mut packets)?;
+        stats.add(began.elapsed(), accepted);
+        store(&mut packets, encoder.as_ref(), shared);
+
+        // When running late, skip frames instead of falling further behind.
+        let due = frames_due(start.elapsed(), settings.fps);
+        stats.skipped += due.saturating_sub(number + 1);
+        number = due.max(number + 1);
+        stats.report(shared);
+    }
+
+    encoder.finish(&mut packets)?;
+    store(&mut packets, encoder.as_ref(), shared);
+    Ok(())
+}
+
+fn store(packets: &mut Vec<lookback_buffer::Packet>, encoder: &dyn VideoEncoder, shared: &Shared) {
+    if packets.is_empty() {
+        return;
+    }
+    let mut recording = shared.recording();
+    if recording.parameter_sets.is_empty() {
+        recording.parameter_sets = encoder.parameter_sets();
+    }
+    for packet in packets.drain(..) {
+        recording.buffer.push(packet);
+    }
+}
+
+/// When frame `number` is shown, counted from the start.
+fn frame_time(number: u64, fps: u32) -> Duration {
+    Duration::from_nanos(number * 1_000_000_000 / u64::from(fps))
+}
+
+/// The number of the frame that should be on screen after `elapsed`.
+fn frames_due(elapsed: Duration, fps: u32) -> u64 {
+    (elapsed.as_nanos() * u128::from(fps) / 1_000_000_000) as u64
+}
+
+/// Shrinks to [`MAX_SIZE`] if needed, and rounds down to even numbers.
+fn video_size(width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = (u64::from(width.max(2)), u64::from(height.max(2)));
+    let (max_w, max_h) = (u64::from(MAX_SIZE.0), u64::from(MAX_SIZE.1));
+    let (w, h) = if w <= max_w && h <= max_h {
+        (w, h)
+    } else if w * max_h > max_w * h {
+        (max_w, h * max_w / w)
+    } else {
+        (w * max_h / h, max_h)
+    };
+    ((w.max(2) & !1) as u32, (h.max(2) & !1) as u32)
+}
+
+/// Numbers for the log. Skipped frames and slow encoding are the first signs
+/// of a performance problem.
+struct Stats {
+    since: Instant,
+    encoded: u64,
+    skipped: u64,
+    slowest: Duration,
+}
+
+impl Stats {
+    fn new(since: Instant) -> Self {
+        Self {
+            since,
+            encoded: 0,
+            skipped: 0,
+            slowest: Duration::ZERO,
+        }
+    }
+
+    fn add(&mut self, took: Duration, accepted: bool) {
+        match accepted {
+            true => self.encoded += 1,
+            false => self.skipped += 1,
+        }
+        self.slowest = self.slowest.max(took);
+    }
+
+    fn report(&mut self, shared: &Shared) {
+        if self.since.elapsed() < REPORT_EVERY {
+            return;
+        }
+        tracing::info!(
+            encoded = self.encoded,
+            skipped = self.skipped,
+            slowest_ms = self.slowest.as_millis(),
+            buffer_mb = shared.recording().buffer.bytes() / 1_000_000,
+            "last 10 seconds"
+        );
+        *self = Self::new(Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_clock_never_drifts() {
+        // One hour in, frame times are still exact to the nanosecond.
+        assert_eq!(frame_time(60 * 3600, 60), Duration::from_secs(3600));
+        assert_eq!(frames_due(Duration::from_secs(3600), 60), 60 * 3600);
+        assert_eq!(frames_due(Duration::from_millis(16), 60), 0);
+        assert_eq!(frames_due(Duration::from_millis(17), 60), 1);
+    }
+
+    #[test]
+    fn video_size_is_even_and_within_limits() {
+        assert_eq!(video_size(1921, 1081), (1920, 1080));
+        assert_eq!(video_size(5120, 1440), (3840, 1080));
+        assert_eq!(video_size(1440, 5120), (606, 2160));
+        assert_eq!(video_size(1, 1), (2, 2));
+    }
+}
