@@ -8,6 +8,7 @@ mod clips;
 mod cut;
 mod export;
 mod games;
+mod icons;
 mod keys;
 mod settings;
 mod theme;

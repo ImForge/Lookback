@@ -10,8 +10,8 @@ use std::{
 
 use eframe::egui::{
     Align, Align2, Color32, ColorImage, ComboBox, Context, CornerRadius, FontId, Id, Image, Label,
-    Layout, Modal, Rect, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, TextureHandle,
-    TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
+    Layout, Modal, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke,
+    StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 use lookback_config::Config;
 use lookback_storage::{Clip, size_text};
@@ -28,7 +28,7 @@ use crate::{
 const CARD_WIDTH: f32 = 220.0;
 const GAP: f32 = 14.0;
 /// The room for text below a picture.
-const TEXT_HEIGHT: f32 = 66.0;
+const TEXT_HEIGHT: f32 = 60.0;
 
 pub struct Clips {
     /// Newest first.
@@ -106,14 +106,7 @@ impl Clips {
 
         ui.horizontal(|ui| {
             ui.heading("Clips");
-            theme::note(
-                ui,
-                &format!(
-                    "{} clips, {} used",
-                    self.clips.len(),
-                    size_text(self.used_bytes())
-                ),
-            );
+            theme::note(ui, &format!("{} clips", self.clips.len()));
         });
         if let Some(error) = &self.error {
             ui.colored_label(theme::RED, error);
@@ -362,6 +355,11 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
             ui.painter().rect_filled(top, top_radius, LINE);
         }
     }
+    if ui.rect_contains_pointer(area) {
+        let line = Stroke::new(1.0, theme::BLUE);
+        ui.painter()
+            .rect_stroke(area, radius, line, StrokeKind::Inside);
+    }
     if play.hovered() {
         let painter = ui.painter();
         painter.rect_filled(top, top_radius, Color32::from_black_alpha(90));
@@ -404,7 +402,14 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
     ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
     ui.spacing_mut().button_padding = vec2(6.0, 2.0);
     ui.horizontal(|ui| {
-        let text = ui.available_width() - 62.0;
+        // The buttons end exactly where the line below ends.
+        let gap = ui.spacing().item_spacing.x;
+        let star = if clip.details.is_some() {
+            24.0 + gap
+        } else {
+            0.0
+        };
+        let text = ui.available_width() - MORE.x - gap - star;
         ui.allocate_ui(vec2(text, 24.0), |ui| {
             ui.set_width(text);
             ui.add(Label::new(RichText::new(&name).strong()).truncate())
@@ -434,7 +439,10 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
                 action = Some(Action::Favorite(!favorite));
             }
         }
-        let more = ui.menu_button("...", |ui| {
+        let more = more_button(ui, &format!("More for {name}"));
+        Popup::menu(&more).show(|ui| {
+            ui.set_min_width(130.0);
+            ui.spacing_mut().button_padding = vec2(10.0, 5.0);
             if clip.details.is_some() {
                 for (text, choice) in [("Cut", Action::Cut), ("Share", Action::Export)] {
                     if ui.button(text).clicked() {
@@ -448,15 +456,17 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
                 ("Show in folder", Action::ShowInFolder),
                 ("Delete", Action::Delete),
             ] {
-                if ui.button(text).clicked() {
+                let colour = if text == "Delete" {
+                    theme::RED
+                } else {
+                    theme::TEXT
+                };
+                if ui.button(RichText::new(text).color(colour)).clicked() {
                     action = Some(choice);
                     ui.close();
                 }
             }
         });
-        let label = format!("More for {name}");
-        more.response
-            .widget_info(|| WidgetInfo::labeled(Role::Button, true, label.clone()));
     });
     let when = clip.details.as_ref().map_or_else(
         || "not made by Lookback".to_owned(),
@@ -475,6 +485,21 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
         });
     });
     action
+}
+
+/// The size of the button with three dots.
+const MORE: Vec2 = vec2(32.0, 24.0);
+
+fn more_button(ui: &mut Ui, label: &str) -> Response {
+    let (area, button) = ui.allocate_exact_size(MORE, Sense::click());
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let look = ui.style().interact(&button);
+    let painter = ui.painter();
+    painter.rect_filled(area, 6.0, look.weak_bg_fill);
+    for x in [-7.0, 0.0, 7.0] {
+        painter.circle_filled(area.center() + vec2(x, 0.0), 2.2, theme::TEXT);
+    }
+    button.on_hover_text("Cut, share, rename or delete")
 }
 
 fn draw_star(ui: &Ui, area: Rect, colour: Color32, full: bool) {

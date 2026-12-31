@@ -1,8 +1,8 @@
 //! The pages with settings.
 
 use eframe::egui::{
-    Button, Checkbox, CollapsingHeader, Color32, ComboBox, DragValue, ProgressBar, RichText, Role,
-    Slider, SliderClamping, TextEdit, Ui, WidgetInfo,
+    Button, Checkbox, CollapsingHeader, ComboBox, DragValue, RichText, Role, Slider,
+    SliderClamping, TextEdit, Ui, WidgetInfo,
 };
 use lookback_config::{Capture, Config, Length, Profile};
 
@@ -14,8 +14,6 @@ use crate::{
     updates::Updates,
     window::Page,
 };
-
-const GB: f64 = 1e9;
 
 /// Name, largest height, frames per second and megabits per second.
 const PRESETS: [(&str, u32, u32, u32); 3] = [
@@ -401,26 +399,11 @@ impl Settings {
     }
 
     fn storage(&mut self, ui: &mut Ui, system: &dyn System, used_bytes: u64) {
-        let storage = &mut self.config.storage;
         card(ui, "Space for clips", |ui| {
-            let used = used_bytes as f64 / GB;
-            let max = storage.max_storage_gb;
-            let part = if max > 0.0 { used / max } else { 1.0 };
-            let colour = if part >= 1.0 {
-                RED
-            } else if part * 100.0 >= f64::from(storage.warn_at_percent) {
-                AMBER
-            } else {
-                GREEN
-            };
-            // With one decimal, a small limit would look full too early.
-            let decimals = if max < 1.0 { 2 } else { 1 };
-            let text = format!("{used:.decimals$} of {max:.decimals$} GB used");
-            ui.add(
-                ProgressBar::new(part.min(1.0) as f32)
-                    .fill(colour)
-                    .text(RichText::new(text).color(Color32::WHITE)),
-            );
+            ui.label(theme::space_text(&self.config, used_bytes));
+            theme::space_bar(ui, &self.config, used_bytes);
+            ui.add_space(4.0);
+            let storage = &mut self.config.storage;
             ui.horizontal(|ui| {
                 ui.label("Clips may use up to");
                 ui.add(
@@ -447,6 +430,7 @@ impl Settings {
                 },
             );
         });
+        let storage = &mut self.config.storage;
         card(ui, "Folder", |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Choose...").clicked()

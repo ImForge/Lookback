@@ -4,7 +4,7 @@ use eframe::{
     App,
     egui::{
         Align, Button, CentralPanel, Color32, Frame, Key, Label, Layout, Margin, Panel, RichText,
-        ScrollArea, Sense, Ui, Vec2,
+        Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
     },
 };
 use lookback_config::Config;
@@ -12,6 +12,7 @@ use lookback_config::Config;
 use crate::{
     Status, System,
     clips::Clips,
+    icons,
     settings::Settings,
     theme::{self, AMBER, FAINT, GREEN, RED},
     updates::Updates,
@@ -110,9 +111,13 @@ impl Window {
             });
         }
 
-        let page = Frame::new()
-            .fill(theme::BACKGROUND)
-            .inner_margin(Margin::symmetric(24, 18));
+        let page = Frame::new().fill(theme::BACKGROUND).inner_margin(Margin {
+            left: 24,
+            // The clips have room for a scroll bar already.
+            right: if self.page == Page::Clips { 10 } else { 24 },
+            top: 18,
+            bottom: 18,
+        });
         CentralPanel::default().frame(page).show(ui, |ui| {
             if let Some(problem) = &self.problem {
                 let text = RichText::new(format!("{problem}  (click to hide)")).color(RED);
@@ -153,8 +158,15 @@ impl Window {
         ui.add_space(12.0);
         ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
             for (page, title) in PAGES {
-                let button = Button::selectable(self.page == page, title);
-                if ui.add(button.min_size(Vec2::new(0.0, 34.0))).clicked() {
+                let chosen = self.page == page;
+                // The spaces keep room for the icon.
+                let button = Button::selectable(chosen, format!("       {title}"));
+                let button = ui.add(button.min_size(Vec2::new(0.0, 36.0)));
+                button.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, title));
+                let colour = if chosen { Color32::WHITE } else { FAINT };
+                let place = button.rect.left_center() + Vec2::new(20.0, 0.0);
+                icons::draw(ui.painter(), page, place, colour);
+                if button.clicked() {
                     self.page = page;
                     self.settings.stop_choosing_keys();
                 }
@@ -163,6 +175,10 @@ impl Window {
 
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             // The first item is at the bottom.
+            let config = self.settings.in_use();
+            theme::note(ui, &theme::space_text(config, self.clips.used_bytes()));
+            theme::space_bar(ui, config, self.clips.used_bytes());
+            ui.add_space(8.0);
             match &self.status {
                 Status::Recording(game) => {
                     theme::note(ui, game);

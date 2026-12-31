@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use eframe::egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
-    Response, RichText, Stroke, TextStyle, Theme, Ui, Vec2, Visuals,
+    Rect, Response, RichText, Sense, Stroke, TextStyle, Theme, Ui, Vec2, Visuals, pos2, vec2,
 };
+use lookback_config::Config;
+use lookback_storage::size_text;
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(18, 20, 26);
 pub const SIDE: Color32 = Color32::from_rgb(24, 27, 35);
@@ -105,4 +107,34 @@ pub fn note(ui: &mut Ui, text: &str) -> Response {
 /// The main button of a page.
 pub fn main_button(text: &str) -> eframe::egui::Button<'_> {
     eframe::egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(BLUE)
+}
+
+/// A thin bar that shows how full the space for clips is.
+pub fn space_bar(ui: &mut Ui, config: &Config, used_bytes: u64) {
+    let storage = &config.storage;
+    let max = storage.max_storage_gb * 1e9;
+    let part = if max > 0.0 {
+        used_bytes as f64 / max
+    } else {
+        1.0
+    };
+    let colour = if part >= 1.0 {
+        RED
+    } else if part * 100.0 >= f64::from(storage.warn_at_percent) {
+        AMBER
+    } else {
+        GREEN
+    };
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(area, 3.0, LINE);
+    // Never shorter than it is high, so that it stays round.
+    let width = (area.width() * part.min(1.0) as f32).max(area.height());
+    let full = Rect::from_min_max(area.min, pos2(area.left() + width, area.bottom()));
+    ui.painter().rect_filled(full, 3.0, colour);
+}
+
+/// Such as `1.2 GB of 5.0 GB used`.
+pub fn space_text(config: &Config, used_bytes: u64) -> String {
+    let max = (config.storage.max_storage_gb * 1e9) as u64;
+    format!("{} of {} used", size_text(used_bytes), size_text(max))
 }
