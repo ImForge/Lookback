@@ -8,10 +8,13 @@ use std::{thread, time::Duration};
 
 use common::{COLOUR, open_test_window, use_real_pixels};
 use lookback_capture::{CaptureOptions, CaptureSession, Gpu, Target, find_window, list_screens};
-use windows::Win32::{
-    Foundation::HWND,
-    Graphics::Direct3D11::D3D11_TEXTURE2D_DESC,
-    UI::WindowsAndMessaging::{SWP_NOMOVE, SWP_NOZORDER, SetWindowPos},
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        Graphics::Direct3D11::D3D11_TEXTURE2D_DESC,
+        UI::WindowsAndMessaging::{SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, SetWindowTextW},
+    },
+    core::HSTRING,
 };
 
 #[test]
@@ -65,41 +68,33 @@ fn a_growing_window_never_gives_more_than_its_texture_holds() {
 
     let mut frames = 0;
     let mut last = (0, 0);
-    for step in 0..200 {
+    for step in 0..320 {
         // SAFETY: the window belongs to this process and is open.
         unsafe {
-            let (width, height) = (200 + step % 50 * 8, 150 + step % 50 * 6);
-            let flags = SWP_NOMOVE | SWP_NOZORDER;
-            SetWindowPos(handle, None, 0, 0, width, height, flags).unwrap();
+            // A new size now and then, and no more at the end.
+            if step % 8 == 0 && step < 280 {
+                let grow = step / 8 % 7;
+                let (width, height) = (200 + grow * 60, 150 + grow * 40);
+                let flags = SWP_NOMOVE | SWP_NOZORDER;
+                SetWindowPos(handle, None, 0, 0, width, height, flags).unwrap();
+            }
+            // Windows only sends a picture when something changes.
+            SetWindowTextW(handle, &HSTRING::from(format!("Growing {step}"))).unwrap();
         }
-        // Look at different moments between two sizes.
-        for _ in 0..4 {
-            thread::sleep(Duration::from_millis(3));
-            let Some(frame) = session.latest_frame().unwrap() else {
-                continue;
-            };
-            frames += 1;
-            let mut texture = D3D11_TEXTURE2D_DESC::default();
-            // SAFETY: the output pointer is valid.
-            unsafe { frame.texture().GetDesc(&mut texture) };
-            let (width, height) = (frame.width(), frame.height());
-            last = (width, height);
-            assert!(
-                width <= texture.Width && height <= texture.Height,
-                "{width}x{height} in {}x{}",
-                texture.Width,
-                texture.Height
-            );
-        }
-    }
-
-    // Skipped frames must not leave an old size behind once the window stands
-    // still.
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(50));
-        if let Some(frame) = session.latest_frame().unwrap() {
-            last = (frame.width(), frame.height());
-        }
+        thread::sleep(Duration::from_millis(12));
+        let Some(frame) = session.latest_frame().unwrap() else {
+            continue;
+        };
+        frames += 1;
+        last = (frame.width(), frame.height());
+        let mut texture = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: the output pointer is valid.
+        unsafe { frame.texture().GetDesc(&mut texture) };
+        let texture = (texture.Width, texture.Height);
+        assert!(
+            last.0 <= texture.0 && last.1 <= texture.1,
+            "{last:?} in {texture:?}"
+        );
     }
     println!("{frames} frames, the last one {last:?}");
     assert!(frames > 0);

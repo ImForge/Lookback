@@ -262,14 +262,9 @@ impl CaptureSession {
         };
 
         // After a resize, frames keep the old texture size until the pool is
-        // rebuilt. Skip this frame, because part of it may be cut off. While a
-        // window grows step by step, as when it comes back from minimized, a
-        // frame with an old texture can still arrive after the rebuild, so
-        // look at the texture too.
+        // rebuilt. Skip this frame, because part of it may be cut off.
         let size = frame.0.ContentSize()?;
-        let (width, height) = texture_size(&frame.texture()?);
-        let cut_off = size.Width > width || size.Height > height;
-        if (size != self.pool_size || cut_off) && size.Width > 0 && size.Height > 0 {
+        if size != self.pool_size && size.Width > 0 && size.Height > 0 {
             drop(frame);
             self.rebuild_pool(size)?;
             return Ok(None);
@@ -288,7 +283,9 @@ impl CaptureSession {
     fn prepare(&mut self, frame: CloseOnDrop) -> Result<GpuFrame> {
         let texture = frame.texture()?;
         // Never promise more than the texture holds: whoever reads the pixels
-        // relies on it. The pool may have a newer size than this frame.
+        // relies on it. While a window grows step by step, as when it comes
+        // back from minimized, a frame with an old, smaller texture can still
+        // arrive after the pool was rebuilt.
         let size = frame.0.ContentSize()?;
         let (texture_width, texture_height) = texture_size(&texture);
         let width = size.Width.clamp(0, texture_width) as u32;
