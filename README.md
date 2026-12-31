@@ -14,7 +14,7 @@ Lookback keeps the last few seconds of your game in memory and saves them as an 
 
 ## Get it
 
-1. Download `lookback.exe` from the [newest release](https://github.com/ImForge/Lookback/releases/latest). If there is none yet, build it yourself as shown [below](#build-it-yourself).
+1. Download `lookback.exe` from the [newest release](https://github.com/ImForge/Lookback/releases/latest). You can also [build it yourself](#build-it-yourself).
 2. Start it. There is nothing to install. Windows may warn about a program that it does not know yet: click "More info" and then "Run anyway".
 3. Play a game, and press **Ctrl+Shift+F10** when something great happens.
 

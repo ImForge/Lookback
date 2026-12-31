@@ -1,10 +1,9 @@
 # Roadmap
 
-## Before 1.0
+## Needs testing
 
-- Test on NVIDIA and Intel graphics, on Windows 10 and on an HDR screen
-- Test with many real games, and for hours at a time
-- A first release to download
+- NVIDIA and Intel graphics, Windows 10 and an HDR screen
+- Many real games, and hours at a time
 
 ## Next
 

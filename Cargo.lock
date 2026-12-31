@@ -2165,7 +2165,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lookback"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2194,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-audio"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "windows 0.101.0",
  "windows-core 0.101.0",
@@ -2202,11 +2202,11 @@ dependencies = [
 
 [[package]]
 name = "lookback-buffer"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "lookback-capture"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "png",
  "thiserror 2.0.28",
@@ -2215,7 +2215,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-config"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "directories",
  "serde",
@@ -2227,7 +2227,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-detect"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "lookback-capture",
  "serde",
@@ -2240,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-encode"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "lookback-buffer",
  "lookback-capture",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-mux"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "criterion",
  "lookback-buffer",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-recorder"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "lookback-audio",
  "lookback-buffer",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-storage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "fs4",
  "serde",
@@ -2290,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "lookback-ui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "egui_kittest",
