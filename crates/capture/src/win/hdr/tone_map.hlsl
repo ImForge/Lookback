@@ -8,10 +8,11 @@ cbuffer Settings : register(b0)
     float scale;
 };
 
-// One triangle that covers the whole picture.
+// One triangle that covers the whole picture. Its corners go clockwise, because
+// the graphics card skips triangles that it sees from behind.
 float4 corners(uint number : SV_VertexID) : SV_Position
 {
-    return float4(number == 1 ? 3 : -1, number == 2 ? 3 : -1, 0, 1);
+    return float4(number == 2 ? 3 : -1, number == 1 ? 3 : -1, 0, 1);
 }
 
 float4 tone_map(float4 position : SV_Position) : SV_Target
