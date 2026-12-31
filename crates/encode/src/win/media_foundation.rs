@@ -4,7 +4,6 @@ use lookback_buffer::Packet;
 use lookback_capture::{Gpu, GpuFrame};
 use windows::{
     Win32::{
-        Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, ID3D11Texture2D},
         Media::MediaFoundation::*,
         System::{
             Com::{CoIncrementMTAUsage, CoTaskMemFree},
@@ -15,21 +14,16 @@ use windows::{
 };
 
 use super::{
-    converter::Converter,
+    input::Input,
     transform::{Transform, to_ticks},
 };
 use crate::{Error, Result, VideoEncoder, VideoSettings};
-
-/// Frames that can be inside the encoder at the same time.
-const MAX_FRAMES: u32 = 16;
 
 /// An H.264 encoder that is part of Windows or of the graphics driver.
 pub struct MediaFoundation {
     name: String,
     transform: Transform,
-    converter: Converter,
-    /// Hands out NV12 textures and takes them back when the encoder is done.
-    textures: IMFVideoSampleAllocatorEx,
+    input: Input,
     frame_duration: Duration,
     // Dropped last, because everything above needs it.
     _runtime: Runtime,
@@ -45,7 +39,7 @@ impl MediaFoundation {
         ] {
             for candidate in find_encoders(flags)? {
                 let name = friendly_name(&candidate);
-                match Self::open(gpu, settings, &candidate, name.clone()) {
+                match Self::open(gpu, settings, &candidate, name.clone(), hardware) {
                     Ok(encoder) => {
                         tracing::info!(encoder = name, hardware, "encoder ready");
                         return Ok(encoder);
@@ -64,6 +58,7 @@ impl MediaFoundation {
         settings: VideoSettings,
         candidate: &IMFActivate,
         name: String,
+        hardware: bool,
     ) -> Result<Self> {
         // SAFETY: plain calls on valid objects. `manager` stays alive for as
         // long as the raw pointer to it is used, because the transform keeps
@@ -91,13 +86,21 @@ impl MediaFoundation {
             configure(&transform.cast()?, settings)?;
             // Encoders need to know the output before the input.
             transform.SetOutputType(0, &output_format(settings)?, 0)?;
-            let input = input_format(settings)?;
-            transform.SetInputType(0, &input, 0)?;
+            let format = input_format(settings)?;
+            transform.SetInputType(0, &format, 0)?;
+
+            let input = match Input::on_gpu(gpu, &manager, &format, settings) {
+                // The software encoder does not need the graphics card.
+                Err(error) if !hardware => {
+                    tracing::warn!(%error, "converting frames on the processor");
+                    Input::Cpu(settings)
+                }
+                input => input?,
+            };
 
             Ok(Self {
                 name,
-                converter: Converter::new(gpu, settings)?,
-                textures: texture_allocator(&manager, &input)?,
+                input,
                 transform: Transform::start(transform, asynchronous)?,
                 frame_duration: Duration::from_secs(1) / settings.fps,
                 _runtime: Runtime::start()?,
@@ -121,25 +124,11 @@ impl VideoEncoder for MediaFoundation {
             return Ok(false);
         }
 
-        // SAFETY: the allocator was set up for D3D11 textures, so each sample
-        // holds one buffer that is a layer of such a texture.
-        let sample = unsafe {
-            let sample = match self.textures.AllocateSample() {
-                Ok(sample) => sample,
-                // The encoder still holds every texture.
-                Err(error) if error.code() == MF_E_SAMPLEALLOCATOR_EMPTY => return Ok(false),
-                Err(error) => return Err(error.into()),
-            };
-            let buffer: IMFDXGIBuffer = sample.GetBufferByIndex(0)?.cast()?;
-            let mut texture = std::ptr::null_mut();
-            buffer.GetResource(&ID3D11Texture2D::IID, &mut texture)?;
-            let texture = ID3D11Texture2D::from_raw(texture);
-            self.converter
-                .convert(frame, &texture, buffer.GetSubresourceIndex()?)?;
-            sample.SetSampleTime(to_ticks(time))?;
-            sample.SetSampleDuration(to_ticks(self.frame_duration))?;
-            sample
+        let Some(sample) = self.input.prepare(frame, time)? else {
+            return Ok(false);
         };
+        // SAFETY: plain call on a valid object.
+        unsafe { sample.SetSampleDuration(to_ticks(self.frame_duration))? };
         self.transform.push(&sample, packets)?;
         Ok(true)
     }
@@ -222,28 +211,6 @@ fn device_manager(gpu: &Gpu) -> Result<IMFDXGIDeviceManager> {
         let manager = manager.expect("set when the call succeeds");
         manager.ResetDevice(gpu.device(), token)?;
         Ok(manager)
-    }
-}
-
-fn texture_allocator(
-    manager: &IMFDXGIDeviceManager,
-    format: &IMFMediaType,
-) -> Result<IMFVideoSampleAllocatorEx> {
-    // SAFETY: the interface asked for is the type that is returned, and all
-    // arguments are valid objects.
-    unsafe {
-        let mut allocator = std::ptr::null_mut();
-        MFCreateVideoSampleAllocatorEx(&IMFVideoSampleAllocatorEx::IID, &mut allocator)?;
-        let allocator = IMFVideoSampleAllocatorEx::from_raw(allocator);
-        allocator.SetDirectXManager(manager)?;
-
-        let mut attributes = None;
-        MFCreateAttributes(&mut attributes, 1)?;
-        let attributes = attributes.expect("set when the call succeeds");
-        // The converter draws into these textures.
-        attributes.SetUINT32(&MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET.0 as u32)?;
-        allocator.InitializeSampleAllocatorEx(1, MAX_FRAMES, &attributes, format)?;
-        Ok(allocator)
     }
 }
 

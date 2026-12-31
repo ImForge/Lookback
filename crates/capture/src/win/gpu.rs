@@ -12,7 +12,7 @@ use windows::{
     core::Interface,
 };
 
-use crate::{Image, Result};
+use crate::Result;
 
 /// A connection to the graphics card.
 ///
@@ -83,17 +83,15 @@ impl Gpu {
         Ok(unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }?.cast()?)
     }
 
-    /// Copies the top left `width` x `height` pixels of a texture into normal
-    /// memory.
+    /// Copies a texture into normal memory and passes its bytes to `use_bytes`,
+    /// together with the number of bytes from one row to the next.
     ///
-    /// This is slow because it waits for the GPU. It is meant for screenshots,
-    /// not for recording.
-    pub(super) fn read_texture(
+    /// This is slow, because it waits for the GPU.
+    pub(super) fn read_texture<T>(
         &self,
         texture: &ID3D11Texture2D,
-        width: u32,
-        height: u32,
-    ) -> Result<Image> {
+        use_bytes: impl FnOnce(&[u8], usize) -> T,
+    ) -> Result<T> {
         // The CPU cannot read a normal texture. A "staging" texture is a copy
         // that it can read.
         let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -124,14 +122,9 @@ impl Gpu {
         let pixels = unsafe {
             std::slice::from_raw_parts(mapped.pData.cast::<u8>(), row_pitch * desc.Height as usize)
         };
-        let image = Image::from_bgra(
-            width.min(desc.Width),
-            height.min(desc.Height),
-            row_pitch,
-            pixels,
-        );
+        let result = use_bytes(pixels, row_pitch);
         // SAFETY: mapped above, and `pixels` is not used after this.
         unsafe { self.context.Unmap(&staging, 0) };
-        image
+        Ok(result)
     }
 }

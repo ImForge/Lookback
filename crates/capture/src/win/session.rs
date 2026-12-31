@@ -174,8 +174,8 @@ impl CaptureSession {
         Ok(Some(GpuFrame {
             gpu: self.gpu.clone(),
             texture,
-            width: size.Width.max(0) as u32,
-            height: size.Height.max(0) as u32,
+            width: size.Width.clamp(0, self.pool_size.Width) as u32,
+            height: size.Height.clamp(0, self.pool_size.Height) as u32,
             _frame: frame,
         }))
     }
@@ -218,8 +218,14 @@ impl GpuFrame {
     /// Copies the frame into normal memory. This waits for the GPU, so it
     /// suits screenshots and not recording.
     pub fn to_image(&self) -> Result<Image> {
-        self.gpu
-            .read_texture(&self.texture, self.width, self.height)
+        self.read(|data, row_pitch| Image::from_bgra(self.width, self.height, row_pitch, data))?
+    }
+
+    /// Passes the frame's bytes to `use_bytes`, together with the number of
+    /// bytes from one row to the next. Pixels are blue, green, red, alpha.
+    /// Slow for the same reason as [`to_image`](Self::to_image).
+    pub fn read<T>(&self, use_bytes: impl FnOnce(&[u8], usize) -> T) -> Result<T> {
+        self.gpu.read_texture(&self.texture, use_bytes)
     }
 }
 

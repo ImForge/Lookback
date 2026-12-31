@@ -9,6 +9,7 @@ use windows::{
     core::Interface,
 };
 
+use super::nv12::Area;
 use crate::{Result, VideoSettings};
 
 /// Turns captured frames into the format encoders want, on the GPU.
@@ -68,10 +69,10 @@ impl Converter {
             right: frame.width().min(desc.Width) as i32,
             bottom: frame.height().min(desc.Height) as i32,
         };
-        let target = fit(
+        let target = to_rect(fit(
             (frame.width(), frame.height()),
             (self.settings.width, self.settings.height),
-        );
+        ));
 
         let input_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
             FourCC: 0,
@@ -170,8 +171,8 @@ impl Converter {
     }
 }
 
-/// The largest centred rectangle in `outer` with the shape of `inner`.
-fn fit(inner: (u32, u32), outer: (u32, u32)) -> RECT {
+/// The largest centred area of `outer` with the shape of `inner`.
+pub fn fit(inner: (u32, u32), outer: (u32, u32)) -> Area {
     let (inner_w, inner_h) = (u64::from(inner.0.max(1)), u64::from(inner.1.max(1)));
     let (outer_w, outer_h) = (u64::from(outer.0), u64::from(outer.1));
     let (width, height) = if inner_w * outer_h > outer_w * inner_h {
@@ -179,14 +180,21 @@ fn fit(inner: (u32, u32), outer: (u32, u32)) -> RECT {
     } else {
         (outer_h * inner_w / inner_h, outer_h)
     };
-    // NV12 stores colour for blocks of 2x2 pixels, so stay on even positions.
-    let left = ((outer_w - width) / 2) & !1;
-    let top = ((outer_h - height) / 2) & !1;
+    Area {
+        // NV12 stores colour for blocks of 2x2 pixels, so start on even ones.
+        left: (((outer_w - width) / 2) & !1) as usize,
+        top: (((outer_h - height) / 2) & !1) as usize,
+        width: width.max(1) as usize,
+        height: height.max(1) as usize,
+    }
+}
+
+fn to_rect(area: Area) -> RECT {
     RECT {
-        left: left as i32,
-        top: top as i32,
-        right: (left + width.max(1)) as i32,
-        bottom: (top + height.max(1)) as i32,
+        left: area.left as i32,
+        top: area.top as i32,
+        right: (area.left + area.width) as i32,
+        bottom: (area.top + area.height) as i32,
     }
 }
 
@@ -196,15 +204,15 @@ mod tests {
 
     #[test]
     fn keeps_the_shape_and_centres() {
-        let rect = |left, top, right, bottom| RECT {
+        let area = |left, top, width, height| Area {
             left,
             top,
-            right,
-            bottom,
+            width,
+            height,
         };
-        assert_eq!(fit((1920, 1080), (1280, 720)), rect(0, 0, 1280, 720));
-        assert_eq!(fit((800, 600), (1920, 1080)), rect(240, 0, 1680, 1080));
-        assert_eq!(fit((2000, 500), (1000, 1000)), rect(0, 374, 1000, 624));
-        assert_eq!(fit((1, 5000), (100, 100)), rect(50, 0, 51, 100));
+        assert_eq!(fit((1920, 1080), (1280, 720)), area(0, 0, 1280, 720));
+        assert_eq!(fit((800, 600), (1920, 1080)), area(240, 0, 1440, 1080));
+        assert_eq!(fit((2000, 500), (1000, 1000)), area(0, 374, 1000, 250));
+        assert_eq!(fit((1, 5000), (100, 100)), area(50, 0, 1, 100));
     }
 }

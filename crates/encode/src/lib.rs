@@ -23,6 +23,9 @@ pub enum Error {
     #[error("the encoder stopped responding")]
     Stuck,
 
+    #[error(transparent)]
+    Capture(#[from] lookback_capture::Error),
+
     #[error("Windows reported an error: {0}")]
     Windows(#[from] windows::core::Error),
 }
