@@ -89,9 +89,10 @@ pub fn listen(files: &Files) -> anyhow::Result<Receiver<Asked>> {
         .name("control".to_owned())
         .spawn(move || {
             loop {
-                if let Err(error) = serve(pipe, &send) {
+                if let Err(error) = serve(&pipe, &send) {
                     tracing::warn!("another program could not be answered: {error:#}");
                 }
+                // Make the next pipe before this one goes, so that there is always one.
                 pipe = match create(&name, false) {
                     Ok(pipe) => pipe,
                     Err(error) => {
@@ -129,7 +130,7 @@ fn create(name: &str, first: bool) -> anyhow::Result<File> {
 }
 
 /// Waits for one program, and answers it.
-fn serve(pipe: File, send: &Sender<Asked>) -> anyhow::Result<()> {
+fn serve(mut pipe: &File, send: &Sender<Asked>) -> anyhow::Result<()> {
     use std::os::windows::io::AsRawHandle;
     let handle = windows::Win32::Foundation::HANDLE(pipe.as_raw_handle());
     // SAFETY: the handle is a pipe that stays open during the call.
@@ -140,7 +141,7 @@ fn serve(pipe: File, send: &Sender<Asked>) -> anyhow::Result<()> {
         return Err(error.into());
     }
     let mut line = String::new();
-    BufReader::new((&pipe).take(LONGEST)).read_line(&mut line)?;
+    BufReader::new(pipe.take(LONGEST)).read_line(&mut line)?;
     let answer = match Wish::from_text(line.trim_end()) {
         Some(wish) => {
             let (answer, answers) = channel();
@@ -153,7 +154,7 @@ fn serve(pipe: File, send: &Sender<Asked>) -> anyhow::Result<()> {
         Ok(text) => format!("ok {text}\n"),
         Err(text) => format!("no {text}\n"),
     };
-    (&pipe).write_all(line.as_bytes())?;
+    pipe.write_all(line.as_bytes())?;
     // Closing the pipe throws away what was not read yet, so wait for that.
     pipe.sync_all()?;
     Ok(())
