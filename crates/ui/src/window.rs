@@ -503,6 +503,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_microphone_can_have_keys() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Shortcuts");
+        click(&mut window, "Choose keys");
+        window.key_press_modifiers(Modifiers::CTRL, Key::M);
+        window.run_steps(4);
+        click(&mut window, "Only record it while I hold the keys");
+        click(&mut window, "Save changes");
+        let audio = fake.saved.borrow()[0].audio.clone();
+        assert_eq!(audio.microphone_hotkey, "Ctrl+M");
+        assert!(audio.push_to_talk);
+        click(&mut window, "No keys");
+        click(&mut window, "Save changes");
+        assert_eq!(fake.saved.borrow()[1].audio.microphone_hotkey, "");
+    }
+
+    #[test]
     fn two_lengths_cannot_share_keys() {
         let (mut window, fake) = window(false);
         click(&mut window, "Shortcuts");
@@ -510,7 +527,7 @@ pub(crate) mod tests {
         click(&mut window, "Ctrl+Shift+F11");
         window.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::F10);
         window.run_steps(4);
-        window.get_by_label("Ctrl+Shift+F10 is used for two clip lengths");
+        window.get_by_label("Ctrl+Shift+F10 is used twice");
         click(&mut window, "Save changes");
         assert!(fake.saved.borrow().is_empty());
     }

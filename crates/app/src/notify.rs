@@ -37,6 +37,15 @@ pub fn problem(settings: &Notifications, title: &str, text: &str) {
     tell(settings, PROBLEM, title, text, None);
 }
 
+/// Without a sound, because it would end up in clips.
+pub fn quietly(settings: &Notifications, title: &str, text: &str) {
+    let settings = Notifications {
+        sound: false,
+        ..settings.clone()
+    };
+    tell(&settings, SAVED, title, text, None);
+}
+
 fn tell(
     settings: &Notifications,
     sound: &'static [u8],

@@ -74,6 +74,7 @@ pub struct Capture {
 #[serde(deny_unknown_fields)]
 pub struct Clip {
     pub lengths: Vec<Length>,
+    pub seconds_after: u64,
 }
 
 /// A clip length and the keys that save it.
@@ -89,6 +90,10 @@ pub struct Length {
 pub struct Audio {
     pub pc_sound: bool,
     pub microphone: bool,
+    pub microphone_volume: u32,
+    /// Empty if there is none.
+    pub microphone_hotkey: String,
+    pub push_to_talk: bool,
     pub voice_chat: bool,
 }
 
@@ -189,12 +194,13 @@ impl Config {
     /// Says what is wrong if a value is not allowed.
     pub fn check(&self) -> Result<(), String> {
         let lengths = &self.clip.lengths;
-        let used_twice = |length: &Length| {
-            let same = |other: &&Length| other.hotkey.eq_ignore_ascii_case(&length.hotkey);
-            lengths.iter().filter(same).count() > 1
+        let hotkeys = self.hotkeys();
+        let used_twice = |keys: &&&str| {
+            let same = |other: &&&str| other.eq_ignore_ascii_case(keys);
+            hotkeys.iter().filter(same).count() > 1
         };
-        if let Some(length) = lengths.iter().find(|length| used_twice(length)) {
-            return Err(format!("{} is used for two clip lengths", length.hotkey));
+        if let Some(keys) = hotkeys.iter().find(used_twice) {
+            return Err(format!("{keys} is used twice"));
         }
         let gb = |value: f64| (0.0..=1_000_000.0).contains(&value);
         for (valid, problem) in [
@@ -234,12 +240,30 @@ impl Config {
                 lengths.iter().all(|l| (1..=600).contains(&l.seconds)),
                 "seconds must be from 1 to 600",
             ),
+            (
+                self.clip.seconds_after <= 60,
+                "seconds_after must be from 0 to 60",
+            ),
+            (
+                self.audio.microphone_volume <= 400,
+                "microphone_volume must be from 0 to 400",
+            ),
         ] {
             if !valid {
                 return Err(problem.to_owned());
             }
         }
         Ok(())
+    }
+
+    /// All keys that do something.
+    pub fn hotkeys(&self) -> Vec<&str> {
+        let lengths = self.clip.lengths.iter().map(|length| &length.hotkey);
+        lengths
+            .chain([&self.audio.microphone_hotkey])
+            .map(String::as_str)
+            .filter(|keys| !keys.is_empty())
+            .collect()
     }
 
     /// The longest clip that can be saved, in seconds.
@@ -359,7 +383,11 @@ mod tests {
                 "[clip]\nlengths = [{ seconds = 0, hotkey = 'F9' }]",
                 "seconds must be",
             ),
-            (twice, "two clip lengths"),
+            (twice, "used twice"),
+            (
+                "[audio]\nmicrophone_hotkey = 'ctrl+shift+F10'",
+                "used twice",
+            ),
             ("[capture]\nfps = \"fast\"", "fps"),
             ("[clips]\nseconds = 60", "clips"),
             ("[storage]\nmax_storage_gb = nan", "max_storage_gb must be"),

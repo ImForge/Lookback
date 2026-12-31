@@ -1,8 +1,8 @@
 //! The pages with settings.
 
 use eframe::egui::{
-    Button, Color32, ComboBox, DragValue, ProgressBar, RichText, Slider, SliderClamping, TextEdit,
-    Ui,
+    Button, Checkbox, Color32, ComboBox, DragValue, ProgressBar, RichText, Slider, SliderClamping,
+    TextEdit, Ui,
 };
 use lookback_config::{Config, Length};
 
@@ -23,12 +23,19 @@ const PRESETS: [(&str, u32, u32, u32); 3] = [
     ("High quality", 1440, 60, 40),
 ];
 
+/// What new keys are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeysFor {
+    Length(usize),
+    Microphone,
+}
+
 pub struct Settings {
     /// What the pages show, which may not be saved yet.
     config: Config,
     saved: Config,
-    /// Which clip length is waiting for its new keys.
-    choosing_keys: Option<usize>,
+    /// What is waiting for its new keys.
+    choosing_keys: Option<KeysFor>,
     games: Games,
     /// Why saving failed.
     error: Option<String>,
@@ -91,6 +98,7 @@ impl Settings {
         system: &dyn System,
         used_bytes: u64,
     ) -> Result<(), String> {
+        self.take_keys(ui);
         match page {
             Page::Clips => {}
             Page::Games => return self.games.show(ui, &mut self.config, system),
@@ -103,18 +111,77 @@ impl Settings {
         Ok(())
     }
 
-    fn shortcuts(&mut self, ui: &mut Ui) {
-        if let Some(chosen) = self.choosing_keys {
-            match ui.input(keys::pressed) {
-                Some(Pressed::Hotkey(keys)) => {
-                    self.config.clip.lengths[chosen].hotkey = keys;
-                    self.choosing_keys = None;
-                }
-                Some(Pressed::Cancel) => self.choosing_keys = None,
-                None => {}
+    /// Waits for the keys that the person was asked to press.
+    fn take_keys(&mut self, ui: &Ui) {
+        let Some(purpose) = self.choosing_keys else {
+            return;
+        };
+        match ui.input(keys::pressed) {
+            Some(Pressed::Hotkey(keys)) => {
+                let place = match purpose {
+                    KeysFor::Length(i) => &mut self.config.clip.lengths[i].hotkey,
+                    KeysFor::Microphone => &mut self.config.audio.microphone_hotkey,
+                };
+                *place = keys;
+                self.choosing_keys = None;
             }
+            Some(Pressed::Cancel) => self.choosing_keys = None,
+            None => {}
         }
+    }
+
+    fn shortcuts(&mut self, ui: &mut Ui) {
         card(ui, "Save a clip", |ui| self.lengths(ui));
+        card(ui, "Moments that are not over yet", |ui| {
+            let after = &mut self.config.clip.seconds_after;
+            ui.horizontal(|ui| {
+                ui.label("After you press the keys, keep recording for");
+                ui.add(DragValue::new(after).range(0..=60).suffix(" seconds"));
+            });
+            let text = match *after {
+                0 => "Clips end at the moment you press the keys.".to_owned(),
+                after => {
+                    let longest = self.config.longest_clip();
+                    let after = after.min(longest.saturating_sub(1));
+                    format!(
+                        "Clips do not get longer. One of {longest} seconds has {} from before \
+                         the keys, and {after} from after.",
+                        longest - after
+                    )
+                }
+            };
+            note(ui, &text);
+        });
+        card(ui, "Microphone", |ui| {
+            let audio = &mut self.config.audio;
+            let choosing = &mut self.choosing_keys;
+            ui.horizontal(|ui| {
+                ui.label(if audio.push_to_talk {
+                    "Hold to talk"
+                } else {
+                    "Turn it off and on with"
+                });
+                optional_keys(
+                    ui,
+                    choosing,
+                    KeysFor::Microphone,
+                    &mut audio.microphone_hotkey,
+                );
+            });
+            ui.add_enabled(
+                !audio.microphone_hotkey.is_empty(),
+                Checkbox::new(
+                    &mut audio.push_to_talk,
+                    "Only record it while I hold the keys",
+                ),
+            );
+            let text = if audio.microphone {
+                "This is only about your clips. Your friends in voice chat still hear you."
+            } else {
+                "The microphone is not recorded now. You can change that on the Sound page."
+            };
+            note(ui, text);
+        });
     }
 
     fn lengths(&mut self, ui: &mut Ui) {
@@ -135,20 +202,12 @@ impl Settings {
                         .suffix(" seconds"),
                 );
                 ui.label("with");
-                let choosing = self.choosing_keys == Some(i);
-                let text = if choosing {
-                    "Press the new keys..."
-                } else {
-                    &length.hotkey
-                };
-                let hint = "Click, then press the keys you want. Escape cancels.";
-                if ui
-                    .add(Button::new(RichText::new(text).strong()).selected(choosing))
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    self.choosing_keys = (!choosing).then_some(i);
-                }
+                keys_button(
+                    ui,
+                    &mut self.choosing_keys,
+                    KeysFor::Length(i),
+                    &length.hotkey,
+                );
                 if removable && ui.button("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -274,6 +333,17 @@ impl Settings {
                 ui,
                 "It gets its own sound track, so you can mute it later in a video editor.",
             );
+            if audio.microphone {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Microphone volume");
+                    ui.add(
+                        Slider::new(&mut audio.microphone_volume, 0..=400)
+                            .suffix(" %")
+                            .clamping(SliderClamping::Never),
+                    )
+                    .labelled_by(label.id);
+                });
+            }
             ui.checkbox(&mut audio.voice_chat, "Keep voice chat apart");
             note(
                 ui,
@@ -387,6 +457,33 @@ impl Settings {
             note(ui, concat!("Lookback ", env!("CARGO_PKG_VERSION")));
         });
         result
+    }
+}
+
+/// Shows the keys, and starts to wait for new ones on a click.
+fn keys_button(ui: &mut Ui, choosing: &mut Option<KeysFor>, purpose: KeysFor, keys: &str) {
+    let now = *choosing == Some(purpose);
+    let text = match keys {
+        _ if now => "Press the new keys...",
+        "" => "Choose keys",
+        keys => keys,
+    };
+    let hint = "Click, then press the keys you want. Escape cancels.";
+    if ui
+        .add(Button::new(RichText::new(text).strong()).selected(now))
+        .on_hover_text(hint)
+        .clicked()
+    {
+        *choosing = (!now).then_some(purpose);
+    }
+}
+
+/// The same for keys that may be left out.
+fn optional_keys(ui: &mut Ui, choosing: &mut Option<KeysFor>, purpose: KeysFor, keys: &mut String) {
+    keys_button(ui, choosing, purpose, keys);
+    if !keys.is_empty() && ui.button("No keys").clicked() {
+        keys.clear();
+        *choosing = None;
     }
 }
 

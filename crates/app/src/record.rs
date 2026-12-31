@@ -4,8 +4,8 @@ use lookback_capture::{Target, find_window};
 use lookback_config::{Config, Length};
 
 use crate::{
-    hotkeys::{Hotkeys, wait_for_messages},
-    session::{find_screen, save_clip, start},
+    hotkeys::{Hotkeys, Purpose, wait_for_messages},
+    session::{Microphone, Waiting, find_screen, save_clip, start},
 };
 
 /// Everything but the title comes from the settings file unless given here.
@@ -73,9 +73,10 @@ impl Options {
 /// Records one window until it closes, or one screen.
 pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
     options.apply(&mut config);
-    let mut hotkeys = Hotkeys::new()?;
-    for length in &config.clip.lengths {
-        hotkeys.add(length)?;
+    let mut problem = None;
+    let hotkeys = Hotkeys::new(&config, |error| problem = Some(error))?;
+    if let Some(problem) = problem {
+        return Err(problem);
     }
     let (name, target) = match options.screen {
         Some(number) => (format!("Screen {number}"), find_screen(number)?),
@@ -90,9 +91,25 @@ pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
         println!("{hotkey} saves the last {seconds} seconds.");
     }
 
-    while recorder.is_running() {
+    let mut waiting = Waiting::default();
+    let mut microphone = Microphone::new(&config);
+    let mut running = true;
+    while running {
+        recorder.set_microphone_volume(microphone.volume(&config));
         wait_for_messages();
-        for seconds in hotkeys.pressed() {
+        running = recorder.is_running();
+        for (purpose, down) in hotkeys.changes() {
+            match purpose {
+                Purpose::Save(seconds) if down => waiting.add(seconds, &config),
+                Purpose::Save(_) => {}
+                Purpose::Microphone => {
+                    if let Some(on) = microphone.follow(down, &config) {
+                        println!("The microphone is {}.", if on { "on" } else { "off" });
+                    }
+                }
+            }
+        }
+        for seconds in waiting.due(!running) {
             // A failed save must not end the recording.
             match save_clip(&recorder, &config, &name, seconds) {
                 Ok(saved) => {

@@ -14,9 +14,9 @@ use lookback_recorder::Recorder;
 use crate::{
     autostart,
     files::Files,
-    hotkeys::{Hotkeys, wait_for_messages},
+    hotkeys::{Hotkeys, Purpose, wait_for_messages},
     library, notify,
-    session::{find_screen, save_clip, start},
+    session::{Microphone, Waiting, find_screen, save_clip, start},
     tray::{Action, Tray},
     window,
 };
@@ -36,6 +36,7 @@ struct Recording {
     game: String,
     recorder: Recorder,
     ended: Option<Instant>,
+    waiting: Waiting,
 }
 
 pub fn run(files: Files) -> anyhow::Result<()> {
@@ -44,12 +45,15 @@ pub fn run(files: Files) -> anyhow::Result<()> {
     tracing::info!("waiting for a game");
     loop {
         wait_for_messages();
-        for seconds in watcher.hotkeys.pressed() {
-            watcher.save(seconds);
+        for (purpose, down) in watcher.hotkeys.changes() {
+            watcher.follow_keys(purpose, down);
         }
         for action in watcher.tray.actions() {
             match action {
-                Action::Quit => return Ok(()),
+                Action::Quit => {
+                    watcher.save_waiting(true);
+                    return Ok(());
+                }
                 action => watcher.act(action),
             }
         }
@@ -60,6 +64,7 @@ pub fn run(files: Files) -> anyhow::Result<()> {
         if mouse.clicked {
             watcher.act(Action::OpenWindow);
         }
+        watcher.save_waiting(false);
         watcher.follow_recording();
         if Instant::now() >= watcher.look_at {
             watcher.look_at = Instant::now() + LOOK_EVERY;
@@ -78,6 +83,7 @@ struct Watcher {
     hotkeys: Hotkeys,
     tray: Tray,
     recording: Option<Recording>,
+    microphone: Microphone,
     look_at: Instant,
     /// The game that could not be recorded, to report that only once.
     failed: Option<String>,
@@ -94,6 +100,7 @@ impl Watcher {
             hotkeys: ask_for_hotkeys(&config)?,
             tray: Tray::new(&config.clip.lengths)?,
             recording: None,
+            microphone: Microphone::new(&config),
             look_at: Instant::now(),
             failed: None,
             black: None,
@@ -121,7 +128,7 @@ impl Watcher {
     fn act(&mut self, action: Action) {
         let result = match action {
             Action::Save(seconds) => {
-                self.save(seconds);
+                self.ask_to_save(seconds);
                 Ok(())
             }
             Action::FavoriteLast(favorite) => {
@@ -141,10 +148,60 @@ impl Watcher {
         }
     }
 
-    fn save(&self, seconds: u64) {
-        let Some(recording) = &self.recording else {
+    fn follow_keys(&mut self, purpose: Purpose, down: bool) {
+        match purpose {
+            Purpose::Save(seconds) if down => self.ask_to_save(seconds),
+            Purpose::Save(_) => {}
+            Purpose::Microphone => {
+                let changed = self.microphone.follow(down, &self.config);
+                self.set_microphone();
+                if let Some(on) = changed {
+                    let title = format!("Microphone {}", if on { "on" } else { "off" });
+                    let text = "This is only about your clips, not about voice chat.";
+                    notify::quietly(&self.config.notifications, &title, text);
+                }
+            }
+        }
+    }
+
+    fn set_microphone(&self) {
+        if let Some(recording) = &self.recording {
+            let volume = self.microphone.volume(&self.config);
+            recording.recorder.set_microphone_volume(volume);
+        }
+    }
+
+    /// Saves right away, unless the settings ask for some moments more.
+    fn ask_to_save(&mut self, seconds: u64) {
+        let Some(recording) = &mut self.recording else {
             let text = "No game is being recorded right now.";
             return self.problem("There is nothing to save", text);
+        };
+        recording.waiting.add(seconds, &self.config);
+        let over = recording.ended.is_some();
+        self.save_waiting(over);
+    }
+
+    /// Saves the clips that have waited long enough, or all of them.
+    fn save_waiting(&mut self, all: bool) {
+        let due = match &mut self.recording {
+            Some(recording) => recording.waiting.due(all),
+            None => Vec::new(),
+        };
+        for seconds in due {
+            self.save(seconds);
+        }
+    }
+
+    /// Forgets the last moments, after saving what was still asked for.
+    fn end_recording(&mut self) {
+        self.save_waiting(true);
+        self.recording = None;
+    }
+
+    fn save(&self, seconds: u64) {
+        let Some(recording) = &self.recording else {
+            return;
         };
         let title = self.title(recording);
         match save_clip(&recording.recorder, &self.config, &title, seconds) {
@@ -224,7 +281,7 @@ impl Watcher {
                 game = recording.game,
                 "changed size, so recording starts again"
             );
-            self.recording = None;
+            self.end_recording();
             self.look_at = Instant::now();
         } else if let Some(ended) = recording.ended {
             if ended.elapsed() < KEEP_AFTER_CLOSE {
@@ -234,6 +291,7 @@ impl Watcher {
         } else {
             tracing::info!(game = recording.game, "closed, waiting for a game");
             recording.ended = Some(Instant::now());
+            self.save_waiting(true);
         }
         self.show_recording();
     }
@@ -262,7 +320,9 @@ impl Watcher {
                     game,
                     recorder,
                     ended: None,
+                    waiting: Waiting::default(),
                 });
+                self.set_microphone();
                 self.show_recording();
             }
             Err(error) => {
@@ -299,8 +359,10 @@ impl Watcher {
         let new = &self.config;
         tracing::info!("using new settings");
 
-        if old.clip != new.clip {
+        if old.clip.lengths != new.clip.lengths {
             self.tray.set_lengths(&new.clip.lengths)?;
+        }
+        if old.hotkeys() != new.hotkeys() || old.clip.lengths != new.clip.lengths {
             self.hotkeys = {
                 // Give the old keys back first, in case they are used again.
                 self.hotkeys.clear();
@@ -311,11 +373,13 @@ impl Watcher {
             self.start_with_windows();
         }
         let restart = old.capture != new.capture
-            || old.audio != new.audio
+            || sources(&old) != sources(new)
             || old.longest_clip() != new.longest_clip();
         if restart && self.recording.as_ref().is_some_and(|r| r.ended.is_none()) {
-            self.recording = None;
+            self.end_recording();
         }
+        self.microphone = Microphone::new(&self.config);
+        self.set_microphone();
         self.show_recording();
         Ok(())
     }
@@ -323,14 +387,16 @@ impl Watcher {
 
 /// Keys that another program has are reported, and the others still work.
 fn ask_for_hotkeys(config: &Config) -> anyhow::Result<Hotkeys> {
-    let mut hotkeys = Hotkeys::new()?;
-    for length in &config.clip.lengths {
-        if let Err(error) = hotkeys.add(length) {
-            let text = format!("{error}. You can choose other keys in the settings.");
-            notify::problem(&config.notifications, "A hotkey does not work", &text);
-        }
-    }
-    Ok(hotkeys)
+    Hotkeys::new(config, |error| {
+        let text = format!("{error}. You can choose other keys in the settings.");
+        notify::problem(&config.notifications, "A hotkey does not work", &text);
+    })
+}
+
+/// The sound that is recorded. Its volume can change at any time.
+fn sources(config: &Config) -> [bool; 3] {
+    let audio = &config.audio;
+    [audio.pc_sound, audio.microphone, audio.voice_chat]
 }
 
 fn last_changes(files: &Files) -> [Option<SystemTime>; 2] {

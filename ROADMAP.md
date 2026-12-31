@@ -10,11 +10,9 @@
 
 In this order, unless someone needs a later one badly:
 
-- Keep recording for a few seconds after the hotkey, for moments that are not over yet
 - Settings per game
 - Shrink a clip to a size that chat apps accept
 - Record a whole session, with a start and a stop
-- Mute the microphone with a hotkey, and set its volume
 - HDR
 - Updates from inside Lookback, and a version that keeps its settings next to it
 - Control from other programs, such as Stream Deck

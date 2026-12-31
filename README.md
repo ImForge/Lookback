@@ -59,6 +59,12 @@ All clips together may use 5 GB by default. When a clip does not fit, Lookback r
 
 `lookback clips` lists your clips and the space they use. Each clip has a small `.json` file next to it with its details. Keep the two together.
 
+## Moments that are not over yet
+
+On the Shortcuts page, Lookback can keep recording for a few seconds after you press the keys. Clips do not get longer: with 5 seconds, a clip of 30 has 25 seconds from before the keys and 5 from after.
+
+The same page has keys that turn the microphone in your clips off and on, or that you hold to talk. Its volume is on the Sound page.
+
 ## Cutting clips
 
 Choose "Cut" in the menu below a clip to keep only the best part. The two pictures show the first and last moment that stay. The result is a new clip, and the first one stays as it is. Nothing is compressed again, so this takes a moment and loses no quality.

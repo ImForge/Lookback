@@ -1,6 +1,6 @@
 use anyhow::Context;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
-use lookback_config::Length;
+use lookback_config::Config;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, TranslateMessage,
@@ -9,31 +9,50 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// The longest that [`wait_for_messages`] takes.
 const WAIT_MS: u32 = 500;
 
-/// The keys that save clips. They work while a game has the keyboard.
+/// What some keys are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Save this many seconds.
+    Save(u64),
+    Microphone,
+}
+
+/// The keys that Lookback listens to. They work while a game has the keyboard.
 pub struct Hotkeys {
     manager: GlobalHotKeyManager,
-    /// Each hotkey and how many seconds it saves.
-    hotkeys: Vec<(HotKey, u64)>,
+    hotkeys: Vec<(HotKey, Purpose)>,
 }
 
 impl Hotkeys {
-    pub fn new() -> anyhow::Result<Self> {
-        Ok(Self {
+    /// Asks Windows for all keys in the settings. Those that do not work go to
+    /// `problem`, and the others still work.
+    pub fn new(config: &Config, mut problem: impl FnMut(anyhow::Error)) -> anyhow::Result<Self> {
+        let mut hotkeys = Self {
             manager: GlobalHotKeyManager::new()?,
             hotkeys: Vec::new(),
-        })
+        };
+        let lengths = config.clip.lengths.iter();
+        let all = lengths
+            .map(|length| (&length.hotkey, Purpose::Save(length.seconds)))
+            .chain([(&config.audio.microphone_hotkey, Purpose::Microphone)]);
+        for (keys, purpose) in all {
+            if !keys.is_empty()
+                && let Err(error) = hotkeys.add(keys, purpose)
+            {
+                problem(error);
+            }
+        }
+        Ok(hotkeys)
     }
 
-    /// Asks Windows for the keys of one clip length.
-    pub fn add(&mut self, length: &Length) -> anyhow::Result<()> {
-        let keys = &length.hotkey;
+    fn add(&mut self, keys: &str, purpose: Purpose) -> anyhow::Result<()> {
         let hotkey: HotKey = keys
             .parse()
             .with_context(|| format!("\"{keys}\" is not a valid hotkey"))?;
         self.manager.register(hotkey).with_context(|| {
             format!("{keys} does not work, probably because another program uses it")
         })?;
-        self.hotkeys.push((hotkey, length.seconds));
+        self.hotkeys.push((hotkey, purpose));
         Ok(())
     }
 
@@ -46,16 +65,15 @@ impl Hotkeys {
         }
     }
 
-    /// The clip lengths whose keys were pressed since the last call.
-    pub fn pressed(&self) -> Vec<u64> {
+    /// The keys that were pressed (true) or let go (false) since the last call.
+    pub fn changes(&self) -> Vec<(Purpose, bool)> {
         GlobalHotKeyEvent::receiver()
             .try_iter()
-            .filter(|event| event.state == HotKeyState::Pressed)
             .filter_map(|event| {
                 let mut hotkeys = self.hotkeys.iter();
-                hotkeys.find(|(hotkey, _)| hotkey.id() == event.id)
+                let (_, purpose) = hotkeys.find(|(hotkey, _)| hotkey.id() == event.id)?;
+                Some((*purpose, event.state == HotKeyState::Pressed))
             })
-            .map(|(_, seconds)| *seconds)
             .collect()
     }
 }

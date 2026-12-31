@@ -17,7 +17,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -141,6 +141,8 @@ struct Shared {
     stop: AtomicBool,
     size_changed: AtomicBool,
     only_black: AtomicBool,
+    /// In percent.
+    microphone_volume: AtomicU32,
 }
 
 struct Recording {
@@ -197,6 +199,7 @@ impl Recorder {
             stop: AtomicBool::new(false),
             size_changed: AtomicBool::new(false),
             only_black: AtomicBool::new(false),
+            microphone_volume: AtomicU32::new(100),
         });
 
         let clock = Clock::start();
@@ -257,6 +260,13 @@ impl Recorder {
     /// capture.
     pub fn only_black(&self) -> bool {
         self.shared.only_black.load(Ordering::Relaxed)
+    }
+
+    /// How loud the microphone gets from now on, in percent. Zero is silent.
+    pub fn set_microphone_volume(&self, percent: u32) {
+        self.shared
+            .microphone_volume
+            .store(percent, Ordering::Relaxed);
     }
 
     /// Takes the last moments out of memory, up to [`Settings::length`]. This

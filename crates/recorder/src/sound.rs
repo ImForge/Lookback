@@ -57,7 +57,11 @@ pub fn run(track: Track, place: usize, clock: Clock, shared: &Shared) -> Result<
     let mut device = Device::new(track);
 
     while !shared.stop.load(Ordering::Relaxed) {
-        device.read(clock, &mut timeline);
+        let volume = match track {
+            Track::Microphone => shared.microphone_volume.load(Ordering::Relaxed),
+            _ => 100,
+        };
+        device.read(clock, volume, &mut timeline);
         timeline.silence_until(clock.now().saturating_sub(LATEST_ARRIVAL));
         while let Some(block) = timeline.next_block() {
             encoder.encode(block.time, &block.samples, &mut packets)?;
@@ -115,7 +119,7 @@ impl Device {
         }
     }
 
-    fn read(&mut self, clock: Clock, timeline: &mut Timeline) {
+    fn read(&mut self, clock: Clock, volume: u32, timeline: &mut Timeline) {
         if self.checked.elapsed() >= CHECK_DEVICE_EVERY {
             self.checked = Instant::now();
             let source = self.track.source();
@@ -131,13 +135,40 @@ impl Device {
             return;
         };
         let result = capture.read(|heard_at, samples| {
-            if let Some(time) = clock.at_system_time(heard_at) {
+            let Some(time) = clock.at_system_time(heard_at) else {
+                return;
+            };
+            if volume == 100 {
                 timeline.push(time, samples);
+            } else {
+                timeline.push(time, &with_volume(samples, volume));
             }
         });
         if let Err(error) = result {
             tracing::warn!(track = ?self.track, %error, "sound device stopped");
             self.capture = None;
         }
+    }
+}
+
+fn with_volume(samples: &[i16], percent: u32) -> Vec<i16> {
+    let louder = |sample: &i16| {
+        let sample = i64::from(*sample) * i64::from(percent) / 100;
+        // Too loud becomes as loud as possible.
+        sample.clamp(i16::MIN.into(), i16::MAX.into()) as i16
+    };
+    samples.iter().map(louder).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_never_wraps_around() {
+        let samples = [100, -100, 20_000, i16::MIN];
+        assert_eq!(with_volume(&samples, 0), [0; 4]);
+        assert_eq!(with_volume(&samples, 50), [50, -50, 10_000, -16_384]);
+        assert_eq!(with_volume(&samples, 400), [400, -400, i16::MAX, i16::MIN]);
     }
 }
