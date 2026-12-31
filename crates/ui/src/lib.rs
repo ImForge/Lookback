@@ -5,6 +5,7 @@
 //! tested on other systems.
 
 mod clips;
+mod cloud;
 mod cut;
 mod export;
 mod games;
@@ -17,11 +18,12 @@ mod window;
 
 use std::{
     path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool, mpsc::Receiver},
     time::Duration,
 };
 
 use eframe::egui::{IconData, Vec2, ViewportBuilder};
-use lookback_config::Config;
+use lookback_config::{Cloud, Config};
 use lookback_storage::Library;
 
 pub use window::Window;
@@ -83,9 +85,36 @@ pub trait System {
     fn update_finder(&self) -> FindUpdate;
     /// Opens the web page with the newest version.
     fn open_download_page(&self) -> Result<(), String>;
+    /// Whether clips can go to this place now.
+    fn cloud(&self, cloud: Cloud) -> CloudState;
+    /// Opens the browser to sign in. The answer comes when the person is done,
+    /// or soon after the switch was set to false.
+    fn sign_in(&self, cloud: Cloud, go_on: Arc<AtomicBool>) -> Receiver<Result<(), String>>;
+    /// Forgets the account on this PC.
+    fn sign_out(&self, cloud: Cloud) -> Result<(), String>;
+    /// Opens the web page with the clips there.
+    fn open_cloud(&self, cloud: Cloud) -> Result<(), String>;
+    /// What the part of Lookback next to the clock is uploading.
+    fn uploads(&self) -> Uploads;
     /// The person's own list of games, and the folder with logs.
     fn games_file(&self) -> PathBuf;
     fn logs_folder(&self) -> PathBuf;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudState {
+    /// This copy of Lookback was built without it.
+    Missing,
+    SignedOut,
+    SignedIn,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Uploads {
+    /// The clip that is being uploaded, and which part is done.
+    pub clip: Option<(PathBuf, f32)>,
+    /// Why nothing is uploaded, if something is wrong.
+    pub text: String,
 }
 
 /// A program with an open window.

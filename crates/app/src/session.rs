@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use lookback_capture::{Screen, Target, list_screens};
-use lookback_config::{Config, talk_key};
+use lookback_config::{Cloud, Config, talk_key};
 use lookback_recorder::{Recorder, Settings};
 use lookback_storage::{Clip, Details, LongClip};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -126,13 +126,15 @@ pub fn save_clip(
         .clip(Duration::from_secs(seconds))
         .context("nothing has been recorded yet")?;
     let seconds = clip.length().as_secs_f32();
-    let details = details(title, seconds)?;
+    let details = details(config, title, seconds)?;
     let library = library::open(config)?;
     let (saved, warn) = library.save(&local_time(), details, clip.max_bytes(), |path| {
         clip.write(path)
     })?;
     tracing::info!(path = %saved.path.display(), seconds, bytes = saved.bytes, "saved a clip");
-    let next = if config.storage.overwrite_oldest {
+    let next = if saved.upload_to().is_some() {
+        "Many clips wait to be uploaded. When it is full, new clips are not saved."
+    } else if config.storage.overwrite_oldest {
         "When it is full, your oldest clips are deleted."
     } else {
         "When it is full, new clips are not saved."
@@ -149,12 +151,18 @@ pub fn save_clip(
     })
 }
 
-fn details(title: &str, length_seconds: f32) -> anyhow::Result<Details> {
+/// The cloud that this clip still has to go to.
+pub fn destination(clip: &Clip) -> Option<Cloud> {
+    Cloud::from_id(clip.upload_to()?)
+}
+
+fn details(config: &Config, title: &str, length_seconds: f32) -> anyhow::Result<Details> {
     Ok(Details {
         title: title.to_owned(),
         saved_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
         length_seconds,
         favorite: false,
+        upload_to: config.storage.save_to.cloud().map(|c| c.id().to_owned()),
     })
 }
 
@@ -169,7 +177,10 @@ pub fn start_session(
         return Ok(None);
     }
     let library = library::open(config)?;
-    let long = library.start_long(&format!("{} session", local_time()), details(title, 0.0)?)?;
+    let long = library.start_long(
+        &format!("{} session", local_time()),
+        details(config, title, 0.0)?,
+    )?;
     if let Err(error) = recorder.start_session(&long.unfinished(), long.max_bytes) {
         library.drop_long(&long);
         return Err(error.into());

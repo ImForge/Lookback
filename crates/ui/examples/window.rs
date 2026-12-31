@@ -4,14 +4,21 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::AtomicBool,
+        mpsc::{Receiver, channel},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use lookback_buffer::Packet;
-use lookback_config::Config;
+use lookback_config::{Cloud, Config};
 use lookback_mux::{Video, write_mp4};
 use lookback_storage::{Details, Library, Rules};
-use lookback_ui::{FindUpdate, Picture, Program, Shrink, Status, System, Window, show};
+use lookback_ui::{
+    CloudState, FindUpdate, Picture, Program, Shrink, Status, System, Uploads, Window, show,
+};
 
 struct Example(PathBuf);
 
@@ -129,6 +136,26 @@ impl System for Example {
     fn open_download_page(&self) -> Result<(), String> {
         Ok(())
     }
+    fn cloud(&self, cloud: Cloud) -> CloudState {
+        match cloud {
+            Cloud::GoogleDrive => CloudState::SignedIn,
+            Cloud::OneDrive => CloudState::SignedOut,
+        }
+    }
+    fn sign_in(&self, _: Cloud, _: Arc<AtomicBool>) -> Receiver<Result<(), String>> {
+        let (send, done) = channel();
+        let _ = send.send(Err("This is only an example.".to_owned()));
+        done
+    }
+    fn sign_out(&self, _: Cloud) -> Result<(), String> {
+        Ok(())
+    }
+    fn open_cloud(&self, _: Cloud) -> Result<(), String> {
+        Ok(())
+    }
+    fn uploads(&self) -> Uploads {
+        Uploads::default()
+    }
     fn games_file(&self) -> PathBuf {
         self.0.join("games.toml")
     }
@@ -186,6 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 saved_at: now - 7_000_000 * i as u64 * i as u64,
                 length_seconds: 15.0 * (i + 1) as f32,
                 favorite: i % 3 == 0,
+                upload_to: None,
             };
             let seconds = 15 * (i as u32 + 1);
             library.save(name, details, 0, |path| write_video(path, seconds))?;

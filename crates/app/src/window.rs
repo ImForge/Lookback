@@ -11,17 +11,26 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
+    },
+    thread,
     time::Duration,
 };
 
 use anyhow::bail;
 use lookback_audio::{Capture, Source};
 use lookback_capture::list_screens;
-use lookback_config::Config;
+use lookback_cloud::Error as CloudError;
+use lookback_config::{Cloud, Config};
 use lookback_detect::{Games, open_programs};
 use lookback_mux::Starts;
 use lookback_storage::Library;
-use lookback_ui::{FindUpdate, Picture, Program, Shrink, Status, System, TITLE, Window};
+use lookback_ui::{
+    CloudState, FindUpdate, Picture, Program, Shrink, Status, System, TITLE, Uploads, Window,
+};
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -40,6 +49,7 @@ use windows::{
 };
 
 use crate::{
+    account::{self, KeyFile},
     cli,
     files::{Files, Kind},
     frame, library,
@@ -256,6 +266,74 @@ impl System for Outside {
 
     fn open_download_page(&self) -> Result<(), String> {
         text(open_address(&HSTRING::from(update::DOWNLOAD_PAGE)))
+    }
+
+    fn cloud(&self, cloud: Cloud) -> CloudState {
+        if account::service(cloud).is_none() {
+            CloudState::Missing
+        } else if account::is_signed_in(&self.files, cloud) {
+            CloudState::SignedIn
+        } else {
+            CloudState::SignedOut
+        }
+    }
+
+    fn sign_in(&self, cloud: Cloud, go_on: Arc<AtomicBool>) -> Receiver<Result<(), String>> {
+        let (send, done) = channel();
+        let key_file = KeyFile(self.files.key(cloud));
+        thread::spawn(move || {
+            let service = account::service(cloud).ok_or("This copy cannot do that.".to_owned());
+            let result = service.and_then(|service| {
+                let open = |page: &str| text(open_address(&HSTRING::from(page)));
+                let go_on = || go_on.load(Ordering::Relaxed);
+                let key = lookback_cloud::sign_in(&service, open, go_on).map_err(|e| match e {
+                    CloudError::Stopped => "You did not sign in.".to_owned(),
+                    CloudError::SignInNeeded => {
+                        format!("{} did not accept the sign-in. Try again.", cloud.name())
+                    }
+                    CloudError::Unreachable(why) => {
+                        format!("{} cannot be reached. {why}", cloud.name())
+                    }
+                    error => error.to_string(),
+                })?;
+                text(key_file.save(&key))
+            });
+            // Nobody listens anymore once the window is closed.
+            let _ = send.send(result);
+        });
+        done
+    }
+
+    fn sign_out(&self, cloud: Cloud) -> Result<(), String> {
+        fs::remove_file(self.files.key(cloud)).map_err(|error| error.to_string())
+    }
+
+    fn open_cloud(&self, cloud: Cloud) -> Result<(), String> {
+        // There is no folder before the first clip.
+        let folder = fs::read_to_string(self.files.cloud_folder(cloud)).ok();
+        let page = folder.filter(|page| page.starts_with("https://"));
+        let page = page.unwrap_or_else(|| {
+            match cloud {
+                Cloud::GoogleDrive => "https://drive.google.com",
+                Cloud::OneDrive => "https://onedrive.live.com",
+            }
+            .to_owned()
+        });
+        text(open_address(&HSTRING::from(page)))
+    }
+
+    fn uploads(&self) -> Uploads {
+        let status = fs::read(self.files.uploads()).unwrap_or_default();
+        let status: serde_json::Value = serde_json::from_slice(&status).unwrap_or_default();
+        let clip = status["clip"].as_str().map(PathBuf::from);
+        // An old file says nothing if nobody uploads now.
+        if !cli::is_running(&self.files) {
+            return Uploads::default();
+        }
+        Uploads {
+            clip: clip.map(|clip| (clip, status["part"].as_f64().unwrap_or(0.0) as f32)),
+            text: status["text"].as_str().unwrap_or_default().to_owned(),
+        }
     }
 
     fn games_file(&self) -> PathBuf {

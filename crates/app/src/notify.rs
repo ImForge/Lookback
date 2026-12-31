@@ -27,9 +27,23 @@ pub fn set_up() {
     }
 }
 
-/// Clicking the notification plays the clip.
-pub fn saved(settings: &Notifications, title: &str, text: &str, clip: &Path) {
-    tell(settings, SAVED, title, text, Some(clip));
+/// Clicking the notification plays the clip. `None` for a clip that is on its
+/// way to a cloud, and may be gone from this PC by then.
+pub fn saved(settings: &Notifications, title: &str, text: &str, clip: Option<&Path>) {
+    let address = clip.map(file_address);
+    tell(settings, SAVED, title, text, address.as_deref());
+}
+
+/// Clicking the notification opens the web page. Without a sound, because there
+/// was one when the clip was saved.
+pub fn uploaded(settings: &Notifications, title: &str, text: &str, page: Option<&str>) {
+    let settings = Notifications {
+        sound: false,
+        ..settings.clone()
+    };
+    // The address comes from the internet, so only let it be a web page.
+    let page = page.filter(|page| page.starts_with("https://"));
+    tell(&settings, SAVED, title, text, page);
 }
 
 pub fn problem(settings: &Notifications, title: &str, text: &str) {
@@ -51,7 +65,7 @@ fn tell(
     sound: &'static [u8],
     title: &str,
     text: &str,
-    open: Option<&Path>,
+    open: Option<&str>,
 ) {
     if settings.sound {
         // SAFETY: with SND_MEMORY, the pointer is to a WAV file in memory. It
@@ -74,16 +88,16 @@ fn tell(
     }
 }
 
-fn show(title: &str, text: &str, open: Option<&Path>) -> windows::core::Result<()> {
+fn show(title: &str, text: &str, open: Option<&str>) -> windows::core::Result<()> {
     let document = XmlDocument::new()?;
     document.LoadXml(&HSTRING::from(content(title, text, open)))?;
     let toast = ToastNotification::CreateToastNotification(&document)?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
 }
 
-fn content(title: &str, text: &str, open: Option<&Path>) -> String {
-    let launch = open.map_or_else(String::new, |path| {
-        let address = escape(&file_address(path));
+fn content(title: &str, text: &str, open: Option<&str>) -> String {
+    let launch = open.map_or_else(String::new, |address| {
+        let address = escape(address);
         format!(r#" activationType="protocol" launch="{address}""#)
     });
     format!(
@@ -141,7 +155,7 @@ mod tests {
             "日本 🎮",
         ] {
             let path = Path::new(r"C:\My & clips\100% <1>.mp4");
-            let text = content(title, "Saved", Some(path));
+            let text = content(title, "Saved", Some(&file_address(path)));
             let document = XmlDocument::new().unwrap();
             document.LoadXml(&HSTRING::from(&text)).expect(&text);
         }

@@ -20,6 +20,10 @@ pub struct Details {
     /// Never deleted to make room.
     #[serde(default)]
     pub favorite: bool,
+    /// The cloud that this clip still has to go to. It is on this PC only until
+    /// then, and nothing but a complete upload may delete it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_to: Option<String>,
 }
 
 /// A video in the clips folder.
@@ -43,11 +47,19 @@ impl Clip {
         files
     }
 
+    /// The cloud that this clip still has to go to.
+    pub fn upload_to(&self) -> Option<&str> {
+        self.details.as_ref()?.upload_to.as_deref()
+    }
+
     fn stored(&self) -> Stored {
         Stored {
             bytes: self.bytes,
             saved_at: self.details.as_ref().map_or(0, |d| d.saved_at),
-            protected: self.details.as_ref().is_none_or(|d| d.favorite),
+            protected: self
+                .details
+                .as_ref()
+                .is_none_or(|d| d.favorite || d.upload_to.is_some()),
         }
     }
 }
@@ -139,14 +151,31 @@ impl Library {
         Ok(clips.iter().map(Clip::stored).chain(unfinished).collect())
     }
 
-    /// Prepares a recording that will be written while it goes on. It may take
-    /// all the room that is left. Nothing is deleted to make more.
-    pub fn start_long(&self, name: &str, details: Details) -> Result<LongClip> {
-        let stored = self.stored(&self.clips()?)?;
-        let free = fs4::available_space(&self.folder)?;
+    /// The rules for a new clip, and what counts towards the limit with it.
+    ///
+    /// A clip that leaves again soon must not push out clips that stay, or be
+    /// refused because of them. So only others that wait count.
+    fn rules_for(&self, new: &Details, clips: &[Clip]) -> io::Result<(Rules, Vec<Stored>)> {
+        if new.upload_to.is_none() {
+            return Ok((self.rules, self.stored(clips)?));
+        }
+        let waiting = clips.iter().filter(|clip| clip.upload_to().is_some());
+        let waiting: Vec<_> = waiting.cloned().collect();
         let rules = Rules {
             overwrite_oldest: false,
             ..self.rules
+        };
+        Ok((rules, self.stored(&waiting)?))
+    }
+
+    /// Prepares a recording that will be written while it goes on. It may take
+    /// all the room that is left. Nothing is deleted to make more.
+    pub fn start_long(&self, name: &str, details: Details) -> Result<LongClip> {
+        let (rules, stored) = self.rules_for(&details, &self.clips()?)?;
+        let free = fs4::available_space(&self.folder)?;
+        let rules = Rules {
+            overwrite_oldest: false,
+            ..rules
         };
         decide(&rules, &stored, free, LEAST_ROOM)?;
         let used: u64 = stored.iter().map(|stored| stored.bytes).sum();
@@ -173,7 +202,10 @@ impl Library {
             path: long.path,
             details: Some(details),
         };
-        let used: u64 = self.clips()?.iter().map(|clip| clip.bytes).sum();
+        let clips = self.clips()?;
+        // The same clips as for the limit.
+        let counts = |other: &&Clip| clip.upload_to().is_none() || other.upload_to().is_some();
+        let used: u64 = clips.iter().filter(counts).map(|clip| clip.bytes).sum();
         let level = u128::from(self.rules.max_bytes) * u128::from(self.rules.warn_at_percent);
         let reached = |used: u64| u128::from(used) * 100 >= level;
         Ok((clip.clone(), reached(used) && !reached(used - clip.bytes)))
@@ -228,9 +260,9 @@ impl Library {
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         let clips = self.clips()?;
-        let stored = self.stored(&clips)?;
+        let (rules, stored) = self.rules_for(&details, &clips)?;
         let free = fs4::available_space(&self.folder)?;
-        let plan = decide(&self.rules, &stored, free, max_bytes)?;
+        let plan = decide(&rules, &stored, free, max_bytes)?;
 
         let folder = self.folder.join(file_name(&details.title));
         fs::create_dir_all(&folder)?;
@@ -321,6 +353,40 @@ impl Library {
             write_details(&clip.path, details)?;
         }
         Ok(())
+    }
+
+    /// Clips that still have to go to a cloud, oldest first.
+    pub fn waiting(&self) -> Result<Vec<Clip>> {
+        let mut clips = self.clips()?;
+        clips.retain(|clip| clip.upload_to().is_some());
+        Ok(clips)
+    }
+
+    /// Lets a clip stay on this PC instead of going to a cloud.
+    pub fn keep_here(&self, clip: &mut Clip) -> Result<()> {
+        if let Some(details) = &mut clip.details {
+            details.upload_to = None;
+            write_details(&clip.path, details)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes a clip whose upload is complete. Returns false if it stays,
+    /// because the person changed it or decided to keep it meanwhile.
+    pub fn finish_upload(&self, uploaded: &Clip) -> Result<bool> {
+        let clips = self.clips()?;
+        let now = clips.iter().find(|clip| clip.path == uploaded.path);
+        let same =
+            |now: &&Clip| now.bytes == uploaded.bytes && now.upload_to() == uploaded.upload_to();
+        let Some(clip) = now.filter(same).filter(|clip| clip.upload_to().is_some()) else {
+            return Ok(false);
+        };
+        delete(clip)?;
+        // The folder of the game, if nothing else is in it.
+        if let Some(folder) = clip.path.parent().filter(|folder| *folder != self.folder) {
+            let _ = fs::remove_dir(folder);
+        }
+        Ok(true)
     }
 
     /// Gives a clip another file name, without `.mp4`. Adds a number if there

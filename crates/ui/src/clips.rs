@@ -13,11 +13,11 @@ use eframe::egui::{
     Label, Layout, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke,
     StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
-use lookback_config::Config;
+use lookback_config::{Cloud, Config};
 use lookback_storage::{Clip, size_text};
 
 use crate::{
-    Picture, System,
+    Picture, System, Uploads, cloud,
     cut::Cut,
     export::Export,
     settings::Settings,
@@ -43,6 +43,7 @@ pub struct Clips {
     renaming: Option<Renaming>,
     cut: Option<Cut>,
     export: Option<Export>,
+    uploads: Uploads,
 }
 
 struct Renaming {
@@ -57,6 +58,7 @@ enum Action {
     ShowInFolder,
     Favorite(bool),
     AskForName,
+    KeepHere,
     Cut,
     Export,
     Delete,
@@ -74,10 +76,12 @@ impl Clips {
             renaming: None,
             cut: None,
             export: None,
+            uploads: Uploads::default(),
         }
     }
 
     pub fn load(&mut self, system: &dyn System, config: &Config) {
+        self.uploads = system.uploads();
         let clips = system
             .library(config)
             .and_then(|library| library.clips().map_err(|error| error.to_string()));
@@ -119,6 +123,10 @@ impl Clips {
         if let Some(error) = &self.error {
             ui.colored_label(theme::RED, error);
         }
+        if let Some(cloud) = config.storage.save_to.cloud() {
+            result = result.and(cloud::banner(ui, cloud, system));
+            ui.add_space(4.0);
+        }
         if self.clips.is_empty() {
             welcome(ui, config);
             return result;
@@ -151,7 +159,7 @@ impl Clips {
                         for &i in shown.iter().skip(row * columns).take(columns) {
                             let clip = &self.clips[i];
                             let picture = self.pictures.get(clip);
-                            if let Some(asked) = card(ui, clip, picture, size) {
+                            if let Some(asked) = card(ui, clip, picture, size, &self.uploads) {
                                 action = Some((i, asked));
                             }
                         }
@@ -241,6 +249,10 @@ impl Clips {
             Action::Favorite(favorite) => system
                 .library(config)?
                 .set_favorite(clip, favorite)
+                .map_err(|error| error.to_string()),
+            Action::KeepHere => system
+                .library(config)?
+                .keep_here(clip)
                 .map_err(|error| error.to_string()),
             Action::AskForName => {
                 self.renaming = Some(Renaming {
@@ -361,7 +373,13 @@ fn welcome(ui: &mut Ui, config: &Config) {
 }
 
 /// Draws one clip, and returns what was clicked.
-fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -> Option<Action> {
+fn card(
+    ui: &mut Ui,
+    clip: &Clip,
+    picture: Option<&TextureHandle>,
+    size: Vec2,
+    uploads: &Uploads,
+) -> Option<Action> {
     let mut action = None;
     let name = name(clip);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -488,6 +506,10 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
                     }
                 }
             }
+            if clip.upload_to().is_some() && ui.button("Keep on this PC").clicked() {
+                action = Some(Action::KeepHere);
+                ui.close();
+            }
             for (text, choice) in [
                 ("Rename", Action::AskForName),
                 ("Show in folder", Action::ShowInFolder),
@@ -505,10 +527,16 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
             }
         });
     });
-    let when = clip.details.as_ref().map_or_else(
-        || "not made by Lookback".to_owned(),
-        |details| ago(details.saved_at),
-    );
+    let part = uploads.clip.as_ref().filter(|(path, _)| *path == clip.path);
+    let when = match (&clip.details, clip.upload_to(), part) {
+        (None, ..) => "not made by Lookback".to_owned(),
+        (_, Some(_), Some((_, part))) => format!("uploading, {:.0}%", part * 100.0),
+        (_, Some(to), None) => {
+            let name = Cloud::from_id(to).map_or("upload", Cloud::name);
+            format!("waits for {name}")
+        }
+        (Some(details), ..) => ago(details.saved_at),
+    };
     let small = |text: &str| RichText::new(text).small().color(FAINT);
     ui.spacing_mut().interact_size.y = 14.0;
     // If there is too little room, only the name of the game gets shorter.

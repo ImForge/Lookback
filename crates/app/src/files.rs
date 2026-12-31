@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use directories::ProjectDirs;
-use lookback_config::Config;
+use lookback_config::{Cloud, Config};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -62,6 +62,21 @@ impl Files {
             kind,
             config,
         })
+    }
+
+    /// Holds the encrypted key of the person's account at this service.
+    pub fn key(&self, cloud: Cloud) -> PathBuf {
+        self.status.with_file_name(format!("{}.key", cloud.id()))
+    }
+
+    /// Holds the web address of the folder with clips at this service.
+    pub fn cloud_folder(&self, cloud: Cloud) -> PathBuf {
+        self.status.with_file_name(format!("{}.txt", cloud.id()))
+    }
+
+    /// Holds what is being uploaded.
+    pub fn uploads(&self) -> PathBuf {
+        self.status.with_file_name("uploads.json")
     }
 
     pub fn load_config(&self) -> anyhow::Result<Config> {

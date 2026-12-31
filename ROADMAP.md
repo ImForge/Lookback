@@ -4,6 +4,7 @@
 
 - NVIDIA and Intel graphics, Windows 10 and an HDR screen
 - Many real games, and hours at a time
+- Uploads to Google Drive and OneDrive with real accounts
 
 ## Next
 
@@ -15,6 +16,6 @@ In this order, unless someone needs a later one badly:
 
 ## Not planned
 
-Accounts, uploads and anything that hooks into a game.
+Accounts or servers of our own, and anything that hooks into a game.
 
 Is something missing? [Tell us about it](https://github.com/ImForge/Lookback/issues/new/choose).

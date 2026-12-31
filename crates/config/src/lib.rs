@@ -5,6 +5,7 @@
 //! from, so the two can never disagree.
 
 mod keys;
+mod place;
 
 use std::{
     fs, io,
@@ -18,6 +19,7 @@ use toml_edit::DocumentMut;
 const DEFAULT: &str = include_str!("default.toml");
 
 pub use keys::talk_key;
+pub use place::{Cloud, Place};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -57,6 +59,9 @@ pub struct General {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Storage {
+    pub save_to: Place,
+    /// Clips for a cloud wait until no game is open.
+    pub upload_after_game: bool,
     /// Empty means the default, see [`Config::clips_folder`].
     pub folder: PathBuf,
     pub max_storage_gb: f64,
@@ -412,6 +417,8 @@ mod tests {
         assert_eq!(Config::load(&path).unwrap(), first);
         // The promise that nothing is deleted unless asked.
         assert!(!first.storage.overwrite_oldest);
+        // And the one that nothing leaves the PC unless asked.
+        assert_eq!(first.storage.save_to, Place::Pc);
     }
 
     #[test]
@@ -446,6 +453,7 @@ mod tests {
 
         config.capture.fps = 90;
         config.storage.max_storage_gb = 12.5;
+        config.storage.save_to = Place::OneDrive;
         config.storage.folder = r"D:\My clips".into();
         config.clip.lengths.push(Length {
             seconds: 120,
@@ -524,6 +532,7 @@ mod tests {
             ("[capture]\nfps = \"fast\"", "fps"),
             ("[clips]\nseconds = 60", "clips"),
             ("[storage]\nmax_storage_gb = nan", "max_storage_gb must be"),
+            ("[storage]\nsave_to = 'floppy'", "floppy"),
             ("clip = 5", "clip"),
             ("[clip", "TOML"),
         ] {

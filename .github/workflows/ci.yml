@@ -33,3 +33,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
+      # The other tests use a server on the same PC, without encryption.
+      - name: Reach Google and Microsoft
+        if: runner.os == 'Windows'
+        run: cargo test -p lookback-cloud --locked -- --ignored
