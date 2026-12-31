@@ -25,6 +25,8 @@ pub struct Files {
     pub logs: PathBuf,
     /// Holds the name of the game that is being recorded.
     pub status: PathBuf,
+    /// Holds the number of the process that shows the window.
+    pub window: PathBuf,
     /// Which settings these are.
     pub kind: Kind,
 }
@@ -44,6 +46,7 @@ impl Files {
             // Logs stay on this PC, while settings may follow the person.
             logs: folders.data_local_dir().join("logs"),
             status: folders.data_local_dir().join("recording.txt"),
+            window: folders.data_local_dir().join("window.txt"),
             kind: Kind::Normal,
         })
     }
@@ -55,6 +58,7 @@ impl Files {
             games: config.with_file_name("games.toml"),
             logs: config.with_file_name("logs"),
             status: config.with_file_name("recording.txt"),
+            window: config.with_file_name("window.txt"),
             kind,
             config,
         })

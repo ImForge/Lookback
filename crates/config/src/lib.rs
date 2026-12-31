@@ -220,6 +220,21 @@ impl Config {
         Ok(config)
     }
 
+    /// These settings were made from `old`. Returns `new` with the same changes.
+    pub fn on_top_of(&self, old: &Self, new: &Self) -> Self {
+        let table =
+            |config: &Self| toml::Table::try_from(config).expect("settings always fit in a table");
+        let (changed, old, mut result) = (table(self), table(old), table(new));
+        for (name, section) in &changed {
+            for (key, value) in section.as_table().into_iter().flatten() {
+                if old[name].get(key) != Some(value) {
+                    result[name][key] = value.clone();
+                }
+            }
+        }
+        result.try_into().expect("every value was a setting before")
+    }
+
     /// Adds a profile that starts with the general settings.
     pub fn add_profile(&mut self, game: &str) {
         self.games.profiles.push(Profile {

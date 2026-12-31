@@ -34,6 +34,10 @@ const PART: Duration = Duration::from_secs(2);
 /// Times are stored in 32 bits, which is enough for 13 hours.
 const LONGEST: Duration = Duration::from_secs(12 * 60 * 60);
 
+/// How long a packet of sound lasts.
+const SOUND_LENGTH: Duration =
+    Duration::from_nanos(FRAMES_PER_PACKET as u64 * 1_000_000_000 / SAMPLE_RATE as u64);
+
 /// What a session has besides its packets.
 #[derive(Debug, Clone)]
 pub struct SessionFormat {
@@ -90,6 +94,8 @@ pub struct SessionWriter<W> {
     out: W,
     format: SessionFormat,
     sets: ParameterSets,
+    /// When the video begins.
+    start: Duration,
     /// The video first, then the sound.
     tracks: Vec<Waiting>,
     /// How much was written.
@@ -114,6 +120,7 @@ impl<W: Write + Seek> SessionWriter<W> {
             out,
             format,
             sets,
+            start: first.time,
             tracks,
             bytes: 0,
             part: 0,
@@ -121,8 +128,13 @@ impl<W: Write + Seek> SessionWriter<W> {
     }
 
     /// Adds the next packet of a track. Track 0 is the video, and 1 is the
-    /// first sound track.
+    /// first sound track. Sound from before the video is left out.
     pub fn push(&mut self, track: usize, packet: Packet) -> Result<(), Error> {
+        // Sound arrives late, so the newest may be older than the video. Not
+        // every player skips the start of a track when the file asks for it.
+        if track > 0 && packet.time + SOUND_LENGTH <= self.start {
+            return Ok(());
+        }
         let waiting = &mut self.tracks[track];
         waiting.start.get_or_insert(packet.time);
         waiting.packets.push(packet);
@@ -188,14 +200,13 @@ impl<W: Write + Seek> SessionWriter<W> {
             self.part = 1;
         }
 
-        let sound_length = Duration::from_secs(1) * FRAMES_PER_PACKET / SAMPLE_RATE;
         let mut data: Vec<Vec<u8>> = Vec::new();
         let mut firsts = Vec::new();
         for (i, track) in self.tracks.iter_mut().enumerate() {
             let first = track.samples.len();
             let (timescale, length, until) = match i {
                 0 => (VIDEO_TIMESCALE, self.format.frame_duration, until),
-                _ => (SAMPLE_RATE, sound_length, Duration::MAX),
+                _ => (SAMPLE_RATE, SOUND_LENGTH, Duration::MAX),
             };
             let packets = track.take(until, timescale, is_last.then_some(length));
             for (packet, sample) in packets.into_iter().zip(&mut track.samples[first..]) {

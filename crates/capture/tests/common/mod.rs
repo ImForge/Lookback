@@ -1,6 +1,9 @@
 //! A real window for tests to capture.
 
-use std::{sync::mpsc, thread};
+use std::{
+    sync::{Once, mpsc},
+    thread,
+};
 
 use windows::{
     Win32::{
@@ -24,17 +27,26 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe { DefWindowProcW(hwnd, message, w, l) }
 }
 
+/// Without this, Windows enlarges windows on scaled displays, and gives sizes
+/// that are not the real ones. Lookback does the same when it starts.
+pub fn use_real_pixels() {
+    static ONCE: Once = Once::new();
+    // SAFETY: this has no requirements.
+    ONCE.call_once(|| unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap();
+    });
+}
+
 /// Opens a 400x300 window with the given title and fills it with [`COLOUR`].
 /// It gets its own thread, because a window needs a message loop. The thread
 /// ends together with the test program.
 pub fn open_test_window(title: &'static str) {
     let (ready, opened) = mpsc::channel();
     thread::spawn(move || {
+        use_real_pixels();
         // SAFETY: standard window setup. All strings are static, and the class
         // and brush live as long as the program.
         unsafe {
-            // Without this, Windows enlarges the window on scaled displays.
-            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap();
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: GetModuleHandleW(None).unwrap().into(),

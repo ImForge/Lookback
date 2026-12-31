@@ -21,7 +21,7 @@ use std::{
 use anyhow::{Context, bail};
 use windows::{
     Win32::{
-        Foundation::ERROR_PIPE_CONNECTED,
+        Foundation::{ERROR_PIPE_CONNECTED, LPARAM, WPARAM},
         Storage::FileSystem::{
             FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
         },
@@ -29,6 +29,8 @@ use windows::{
             ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
             PIPE_WAIT,
         },
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{PostThreadMessageW, WM_NULL},
     },
     core::HSTRING,
 };
@@ -79,17 +81,20 @@ pub struct Asked {
     pub answer: Sender<Answer>,
 }
 
-/// Starts to listen for wishes. The thread runs until Lookback ends.
+/// Starts to listen for wishes, and wakes the thread that calls this whenever
+/// there is one. This goes on until Lookback ends.
 pub fn listen(files: &Files) -> anyhow::Result<Receiver<Asked>> {
     let name = pipe_name(&files.config);
     // Fails if another program pretends to be Lookback.
     let mut pipe = create(&name, true)?;
     let (send, wishes) = channel();
+    // SAFETY: plain call.
+    let listener = unsafe { GetCurrentThreadId() };
     thread::Builder::new()
         .name("control".to_owned())
         .spawn(move || {
             loop {
-                if let Err(error) = serve(&pipe, &send) {
+                if let Err(error) = serve(&pipe, &send, listener) {
                     tracing::warn!("another program could not be answered: {error:#}");
                 }
                 // Make the next pipe before this one goes, so that there is always one.
@@ -130,7 +135,7 @@ fn create(name: &str, first: bool) -> anyhow::Result<File> {
 }
 
 /// Waits for one program, and answers it.
-fn serve(mut pipe: &File, send: &Sender<Asked>) -> anyhow::Result<()> {
+fn serve(mut pipe: &File, send: &Sender<Asked>, listener: u32) -> anyhow::Result<()> {
     use std::os::windows::io::AsRawHandle;
     let handle = windows::Win32::Foundation::HANDLE(pipe.as_raw_handle());
     // SAFETY: the handle is a pipe that stays open during the call.
@@ -146,6 +151,9 @@ fn serve(mut pipe: &File, send: &Sender<Asked>) -> anyhow::Result<()> {
         Some(wish) => {
             let (answer, answers) = channel();
             send.send(Asked { wish, answer })?;
+            // The other thread waits for window messages, so send an empty one.
+            // SAFETY: Windows checks the number of the thread.
+            let _ = unsafe { PostThreadMessageW(listener, WM_NULL, WPARAM(0), LPARAM(0)) };
             answers.recv()?
         }
         None => Err("The running Lookback is another version. Start it again.".to_owned()),

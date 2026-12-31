@@ -76,6 +76,10 @@ impl Window {
     fn look(&mut self) {
         self.looked = Some(Instant::now());
         self.status = self.system.status();
+        // A mistake in the file is reported by the part next to the clock.
+        if let Ok(config) = self.system.load_settings() {
+            self.settings.follow(config);
+        }
         self.clips
             .load(self.system.as_ref(), self.settings.in_use());
     }
@@ -251,6 +255,10 @@ pub(crate) mod tests {
             };
             Library::open(self.folder.path().to_owned(), rules).map_err(|e| e.to_string())
         }
+        fn load_settings(&self) -> Result<Config, String> {
+            let saved = self.saved.borrow();
+            saved.last().cloned().ok_or("nothing was saved".to_owned())
+        }
         fn save_settings(&self, config: &Config) -> Result<(), String> {
             if self.refuse {
                 return Err("the disk is gone".to_owned());
@@ -382,6 +390,22 @@ pub(crate) mod tests {
         }
         click(&mut window, "Open the download page");
         assert_eq!(*fake.asked.borrow(), ["open download page"]);
+    }
+
+    #[test]
+    fn follows_settings_that_change_elsewhere() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "General");
+        click(&mut window, "Play a short sound");
+        let mut elsewhere = window.state().settings.in_use().clone();
+        elsewhere.capture.fps = 30;
+        fake.saved.borrow_mut().push(elsewhere);
+        window.state_mut().looked = None;
+        window.run_steps(4);
+        click(&mut window, "Save changes");
+        let saved = fake.saved.borrow().last().cloned().unwrap();
+        assert_eq!(saved.capture.fps, 30, "the change from elsewhere stays");
+        assert!(!saved.notifications.sound);
     }
 
     fn names(window: &Harness<'static, Window>) -> Vec<&'static str> {

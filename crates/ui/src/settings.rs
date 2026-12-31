@@ -55,6 +55,16 @@ impl Settings {
         }
     }
 
+    /// Takes over what changed in the file, and keeps what the person changed
+    /// here but did not save yet.
+    pub fn follow(&mut self, file: Config) {
+        if file != self.saved {
+            self.config = self.config.on_top_of(&self.saved, &file);
+            self.saved = file;
+            self.choosing_keys = None;
+        }
+    }
+
     /// The settings as they were last saved.
     pub fn in_use(&self) -> &Config {
         &self.saved

@@ -40,6 +40,8 @@ pub type FindUpdate = fn() -> Result<Option<String>, String>;
 pub trait System {
     /// Opens the clips folder that these settings name.
     fn library(&self, config: &Config) -> Result<Library, String>;
+    /// The settings as they are in the file now.
+    fn load_settings(&self) -> Result<Config, String>;
     fn save_settings(&self, config: &Config) -> Result<(), String>;
     /// What the part of Lookback next to the clock is doing.
     fn status(&self) -> Status;

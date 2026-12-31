@@ -38,6 +38,12 @@ fn writer<W: std::io::Write + std::io::Seek>(out: W) -> SessionWriter<W> {
 /// Pushes `seconds` of video and one sound track that lags behind, as in real
 /// recordings. The microphone never says anything.
 fn record<W: std::io::Write + std::io::Seek>(writer: &mut SessionWriter<W>, seconds: u32) {
+    // From before the video, so these are left out.
+    for early in (1..15).rev() {
+        let mut packet = sound(0);
+        packet.time -= Duration::from_secs(1024) * early / 48_000;
+        writer.push(1, packet).unwrap();
+    }
     let mut heard = 0;
     for n in 0..seconds * FPS {
         writer.push(0, frame(n)).unwrap();

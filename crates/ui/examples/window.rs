@@ -25,6 +25,9 @@ impl System for Example {
         };
         Library::open(self.0.join("clips"), rules).map_err(|error| error.to_string())
     }
+    fn load_settings(&self) -> Result<Config, String> {
+        Err("This is only an example.".to_owned())
+    }
     fn save_settings(&self, _: &Config) -> Result<(), String> {
         Ok(())
     }

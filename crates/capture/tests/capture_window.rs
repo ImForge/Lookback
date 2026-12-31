@@ -6,7 +6,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{COLOUR, open_test_window};
+use common::{COLOUR, open_test_window, use_real_pixels};
 use lookback_capture::{CaptureOptions, CaptureSession, Gpu, Target, find_window, list_screens};
 
 #[test]
@@ -34,6 +34,7 @@ fn captured_window_has_the_right_colour() {
 
 #[test]
 fn a_whole_screen_has_the_right_size() {
+    use_real_pixels();
     let screens = list_screens().unwrap();
     let screen = screens.first().expect("there is a main screen");
     let gpu = Gpu::new().unwrap();

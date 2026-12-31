@@ -17,8 +17,10 @@ const CHANNELS: u32 = 2;
 const TICKS_PER_SECOND: u64 = 10_000_000;
 
 /// What to aim for, as a part of the size that is allowed. Encoders do not hit
-/// their target exactly, so try again with less if the file is too large.
-const ATTEMPTS: [f64; 3] = [0.92, 0.78, 0.6];
+/// their target exactly.
+const FIRST_AIM: f64 = 0.92;
+/// How often to try, with a lower aim each time.
+const ATTEMPTS: usize = 4;
 
 /// Below this, there is nothing left to recognise.
 const LEAST_BITS_PER_SECOND: f64 = 200_000.0;
@@ -40,8 +42,8 @@ pub fn shrink(
     let (about, sound) = unsafe { (About::read(source)?, mixed_sound(source, sound)?) };
     // Encoder chips are fast, but not every one works with every size.
     let mut hardware = true;
-    let mut attempts = ATTEMPTS.into_iter();
-    let mut part = attempts.next().expect("there are several");
+    let mut attempts = 1;
+    let mut part = FIRST_AIM;
     loop {
         let plan = Plan::new(&about, max_bytes as f64 * part, !sound.is_empty())?;
         tracing::info!(?plan, hardware, "making a smaller copy");
@@ -61,7 +63,12 @@ pub fn shrink(
             return Ok(());
         }
         tracing::info!(bytes, max_bytes, "still too large");
-        part = attempts.next().ok_or(Error::TooLong)?;
+        if attempts == ATTEMPTS {
+            return Err(Error::TooLong);
+        }
+        attempts += 1;
+        // Some encoders miss by the same factor every time.
+        part *= (max_bytes as f64 / bytes as f64 * 0.95).min(0.85);
     }
 }
 
@@ -172,7 +179,15 @@ unsafe fn write(
         output.SetUINT32(&MF_MT_AVG_BITRATE, plan.video_bits_per_second)?;
         output.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
         let video = writer.AddStream(&output)?;
-        writer.SetInputMediaType(video, &picture, None)?;
+        // Some encoders take the number above as a mere hint, unless they are
+        // asked for a constant rate.
+        let rate = attributes()?;
+        let constant = eAVEncCommonRateControlMode_CBR.0 as u32;
+        rate.SetUINT32(&CODECAPI_AVEncCommonRateControlMode, constant)?;
+        rate.SetUINT32(&CODECAPI_AVEncCommonMeanBitRate, plan.video_bits_per_second)?;
+        writer
+            .SetInputMediaType(video, &picture, &rate)
+            .or_else(|_| writer.SetInputMediaType(video, &picture, None))?;
         let audio = if sound.is_empty() {
             None
         } else {

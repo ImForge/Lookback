@@ -21,13 +21,17 @@ use lookback_mux::Starts;
 use lookback_storage::Library;
 use lookback_ui::{FindUpdate, Picture, Program, Shrink, Status, System, TITLE, Window};
 use windows::{
-    Win32::UI::{
-        Shell::{
-            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-            SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteW,
-        },
-        WindowsAndMessaging::{
-            FindWindowW, IsIconic, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    Win32::{
+        Foundation::HWND,
+        UI::{
+            Shell::{
+                FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+                SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteW,
+            },
+            WindowsAndMessaging::{
+                FindWindowExW, GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOWNORMAL,
+                SetForegroundWindow, ShowWindow,
+            },
         },
     },
     core::{HSTRING, PCWSTR},
@@ -43,12 +47,8 @@ use crate::{
 
 /// Opens the window, or brings it to the front.
 pub fn open(files: &Files) -> anyhow::Result<()> {
-    // SAFETY: the texts are valid, and Windows accepts any window handle.
-    let found = unsafe { FindWindowW(None, &HSTRING::from(TITLE)) };
-    if let Ok(window) = found
-        && !window.is_invalid()
-    {
-        // SAFETY: as above.
+    if let Some(window) = find(files) {
+        // SAFETY: Windows accepts any window handle.
         unsafe {
             if IsIconic(window).as_bool() {
                 let _ = ShowWindow(window, SW_RESTORE);
@@ -58,6 +58,26 @@ pub fn open(files: &Files) -> anyhow::Result<()> {
         return Ok(());
     }
     start_again(files, "window")
+}
+
+/// Finds the open window for these settings. Copies of Lookback with other
+/// settings have windows with the same title.
+fn find(files: &Files) -> Option<HWND> {
+    let process: u32 = fs::read_to_string(&files.window).ok()?.parse().ok()?;
+    let title = HSTRING::from(TITLE);
+    let mut last = None;
+    loop {
+        // SAFETY: the title is valid text, and Windows checks the handles.
+        unsafe {
+            let window = FindWindowExW(None, last, None, &title).ok()?;
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if owner == process {
+                return Some(window);
+            }
+            last = Some(window);
+        }
+    }
 }
 
 /// Starts another copy of this program with the same settings file.
@@ -73,6 +93,9 @@ fn start_again(files: &Files, argument: &str) -> anyhow::Result<()> {
 /// Shows the window until it is closed.
 pub fn show(files: &Files) -> anyhow::Result<()> {
     let config = files.load_config()?;
+    if let Err(error) = fs::write(&files.window, std::process::id().to_string()) {
+        tracing::warn!(%error, "another start may open a second window");
+    }
     let window = Window::new(
         config,
         Outside {
@@ -98,6 +121,10 @@ fn text<T>(result: anyhow::Result<T>) -> Result<T, String> {
 impl System for Outside {
     fn library(&self, config: &Config) -> Result<Library, String> {
         text(library::open(config))
+    }
+
+    fn load_settings(&self) -> Result<Config, String> {
+        text(self.files.load_config())
     }
 
     fn save_settings(&self, config: &Config) -> Result<(), String> {
