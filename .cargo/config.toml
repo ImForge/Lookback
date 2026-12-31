@@ -1,0 +1,4 @@
+# Put the C runtime inside the program. Otherwise people would have to install
+# the Visual C++ Redistributable before Lookback starts.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

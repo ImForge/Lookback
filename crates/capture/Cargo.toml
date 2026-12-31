@@ -22,9 +22,12 @@ windows = { workspace = true, features = [
     "Foundation",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
+    "Win32_Devices_Display",
     "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
@@ -32,3 +35,6 @@ windows = { workspace = true, features = [
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_UI_HiDpi"] }

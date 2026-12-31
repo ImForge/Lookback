@@ -1,0 +1,101 @@
+# Lookback settings. Lookback's window changes this file, and you can edit it
+# yourself too. Lookback notices when you save it.
+# To go back to the defaults, delete this file.
+
+[general]
+# Start Lookback when you sign in to Windows. It then waits next to the clock.
+start_with_windows = true
+# Ask GitHub for a newer version whenever the window opens.
+look_for_updates = false
+
+[storage]
+# Where clips are saved. Leave it empty for the Lookback folder in Videos.
+# Write paths with single quotes, like 'D:\Clips'.
+folder = ''
+# The most space that all clips together may use.
+max_storage_gb = 5.0
+# What happens when a new clip does not fit:
+#   false: it is not saved, and Lookback tells you. Nothing is ever deleted.
+#   true:  the oldest clips are deleted to make room, but never favorites.
+overwrite_oldest = false
+# Never save a clip if that leaves less than this free on the disk.
+min_free_disk_gb = 2.0
+# Warn when this much of the space is used.
+warn_at_percent = 80
+
+[capture]
+# What to record.
+#   0:    games, from when they open until they close.
+#   1, 2: that whole screen, all the time and whatever is on it. The main screen
+#         is 1.
+screen = 0
+# Frames per second, from 1 to 240.
+fps = 60
+# Video quality, from 1 to 200. Higher looks better, but clips take up more
+# space on the disk and in memory.
+bitrate_mbps = 20
+# The largest height of the video in pixels, from 240 to 2160. Taller pictures
+# are made smaller, which needs less quality to look good.
+max_height = 1080
+# The most memory for the last moments of video, in MB from 20 to 16000. Clips
+# get shorter than you asked for if this is too little.
+max_memory_mb = 500
+# Show the mouse cursor in clips.
+cursor = true
+
+[clip]
+# How long clips are, in seconds from 1 to 600, and the keys that save each
+# length. Add lines for more lengths, each with its own keys, such as:
+#   { seconds = 120, hotkey = "Ctrl+Shift+F9" },
+# The longest one decides how much is kept in memory: about 75 MB for 30
+# seconds at 20 Mbps.
+lengths = [
+    { seconds = 30, hotkey = "Ctrl+Shift+F10" },
+]
+# Wait this long after you press the keys before saving, from 0 to 60 seconds,
+# for moments that are not over yet. The clip does not get longer: with 5 here, a
+# clip of 30 seconds has 25 from before the keys and 5 from after.
+seconds_after = 0
+
+[session]
+# Keys that start to record everything to the disk, and stop it again. Empty
+# means none.
+hotkey = ""
+# Record every game this way, from start to end. This takes much more space: 9 GB
+# for an hour at 20 Mbps. It stops when max_storage_gb is reached.
+automatic = false
+
+[audio]
+# Record the sound that plays on the PC.
+pc_sound = true
+# Record the microphone. The first sound track then has the PC's sound and your
+# voice together, and both also get a track of their own.
+microphone = true
+# Its name in Windows' sound settings. Empty means the one that Windows uses.
+microphone_name = ""
+# How loud the microphone is in clips, in percent from 0 to 400.
+microphone_volume = 100
+# Keys that turn the microphone in clips off and on. Empty means none. This does
+# not change what your friends hear in voice chat.
+microphone_hotkey = ""
+# Only record the microphone while you hold one of the talk_keys. Use the keys
+# that you talk with in your games. They keep working there.
+push_to_talk = false
+talk_keys = ["V"]
+# Record voice chat, such as Discord, as a sound track of its own. Everything
+# except voice chat gets another one, so you can choose in an editor. The first
+# track still has both. Needs Windows 10 version 2004 or newer.
+voice_chat = false
+
+[notifications]
+# Show a Windows notification when a clip is saved, or could not be saved.
+# Windows may hide these while you play in full screen.
+show = true
+# Play a short sound at those moments. You hear it while playing too.
+sound = true
+
+[games]
+# Other quality and clip lengths for single games. The window can change these,
+# or write one line for each game, such as:
+#   { game = "Hades", max_height = 1440, fps = 60, bitrate_mbps = 40, lengths = [{ seconds = 60, hotkey = "F9" }] },
+profiles = []

@@ -1,5 +1,9 @@
 use std::{
-    sync::mpsc::{Receiver, sync_channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, sync_channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -15,22 +19,30 @@ use windows::{
     },
     Win32::{
         Foundation::HWND,
-        Graphics::Direct3D11::ID3D11Texture2D,
+        Graphics::{Direct3D11::ID3D11Texture2D, Gdi::HMONITOR},
         System::WinRT::{
             Direct3D11::IDirect3DDxgiInterfaceAccess,
             Graphics::Capture::IGraphicsCaptureItemInterop,
         },
+        UI::WindowsAndMessaging::{IsIconic, IsWindow},
     },
     core::{Interface, factory},
 };
 
-use super::{Gpu, WindowInfo};
+use super::{
+    Gpu, Screen, WindowInfo,
+    full_screen::FullScreen,
+    hdr::{DisplayWatch, InUse, ToneMapper},
+};
 use crate::{Error, Image, Result};
 
-const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+/// The range of a normal screen, and light without a limit.
+const NORMAL: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+const HDR: DirectXPixelFormat = DirectXPixelFormat::R16G16B16A16Float;
 
-/// How many frames Windows may have waiting for us at once.
-const FRAMES_IN_POOL: i32 = 2;
+/// One frame that is being shown, one that is waiting for us, and one for
+/// Windows to draw into.
+const FRAMES_IN_POOL: i32 = 3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureOptions {
@@ -44,35 +56,75 @@ impl Default for CaptureOptions {
     }
 }
 
-/// A running capture of one window. Capture stops when this is dropped.
+/// What to capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Window(WindowInfo),
+    /// Everything on a monitor, whatever it is.
+    Screen(Screen),
+}
+
+/// A running capture of one window or screen. Capture stops when this is dropped.
 pub struct CaptureSession {
     gpu: Gpu,
     device: IDirect3DDevice,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
+    /// Kept because Windows forgets our `Closed` handler once this is gone.
+    _item: GraphicsCaptureItem,
+    /// `None` for a screen.
+    window: Option<HWND>,
     frame_ready: Receiver<()>,
+    closed: Arc<AtomicBool>,
     pool_size: SizeInt32,
+    display: DisplayWatch,
+    /// Only for HDR screens.
+    tone_mapper: Option<ToneMapper>,
+    /// Only for windows.
+    full_screen: Option<FullScreen>,
 }
 
 impl CaptureSession {
-    pub fn start(gpu: &Gpu, window: &WindowInfo, options: CaptureOptions) -> Result<Self> {
+    pub fn start(gpu: &Gpu, target: &Target, options: CaptureOptions) -> Result<Self> {
         if !GraphicsCaptureSession::IsSupported()? {
             return Err(Error::Unsupported);
         }
 
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        // SAFETY: Windows checks the handle and returns an error if the window
-        // has closed.
-        let item: GraphicsCaptureItem =
-            unsafe { interop.CreateForWindow(HWND(window.handle as *mut _))? };
+        // SAFETY: Windows checks the handles and returns an error if the window
+        // or screen is gone.
+        let (item, window): (GraphicsCaptureItem, _) = unsafe {
+            match target {
+                Target::Window(window) => {
+                    let window = HWND(window.handle as *mut _);
+                    (interop.CreateForWindow(window)?, Some(window))
+                }
+                Target::Screen(screen) => {
+                    let monitor = HMONITOR(screen.handle as *mut _);
+                    (interop.CreateForMonitor(monitor)?, None)
+                }
+            }
+        };
+
+        let closed = Arc::new(AtomicBool::new(false));
+        let on_close = closed.clone();
+        item.Closed(&TypedEventHandler::new(move |_, _| {
+            on_close.store(true, Ordering::Relaxed);
+            Ok(())
+        }))?;
 
         // The pool is a small set of textures that Windows draws into in turn.
         // "Free threaded" means it does not need a window message loop.
         let device = gpu.winrt_device()?;
         let pool_size = item.Size()?;
+        let display = match target {
+            Target::Screen(screen) => DisplayWatch::screen(HMONITOR(screen.handle as *mut _)),
+            Target::Window(window) => DisplayWatch::window(HWND(window.handle as *mut _)),
+        };
+        let tone_mapper = tone_mapper(gpu, &display);
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &device,
-            PIXEL_FORMAT,
+            pixel_format(&tone_mapper),
             FRAMES_IN_POOL,
             pool_size,
         )?;
@@ -98,8 +150,78 @@ impl CaptureSession {
             device,
             pool,
             session,
+            _item: item,
+            window,
             frame_ready,
+            closed,
             pool_size,
+            display,
+            tone_mapper,
+            full_screen: window.map(FullScreen::new),
+        })
+    }
+
+    /// Whether the window has been closed or the screen disconnected. No more frames will come.
+    pub fn is_closed(&self) -> bool {
+        // SAFETY: this accepts any handle, including one that is gone.
+        let exists = |window| unsafe { IsWindow(Some(window)) }.as_bool();
+        !self.window.is_none_or(exists) || self.closed.load(Ordering::Relaxed)
+    }
+
+    /// The size of the window's picture. After a resize this can change before
+    /// there is a frame of the new size, and a window that stands still may
+    /// never send one.
+    pub fn size(&self) -> (u32, u32) {
+        let SizeInt32 { Width, Height } = self.pool_size;
+        (Width.max(0) as u32, Height.max(0) as u32)
+    }
+
+    /// The newest frame that has arrived since the last call, if any. Older
+    /// ones are thrown away. This never waits.
+    pub fn latest_frame(&mut self) -> Result<Option<GpuFrame>> {
+        let mut latest = None;
+        while let Some(frame) = self.take_frame()? {
+            latest = Some(frame);
+        }
+        if let Some(full_screen) = &mut self.full_screen {
+            full_screen.follow(&self.gpu, latest.is_some());
+            if full_screen.is_active() {
+                return Ok(self.screen_frame());
+            }
+        }
+        latest.map(|frame| self.prepare(frame)).transpose()
+    }
+
+    /// Whether the window is minimized. Windows does not draw it then, so
+    /// there is nothing to see until it is back.
+    pub fn is_minimized(&self) -> bool {
+        // SAFETY: this accepts any handle, including one that is gone.
+        self.window
+            .is_some_and(|window| unsafe { IsIconic(window) }.as_bool())
+    }
+
+    /// Whether the window stands still while its game is in full screen, so
+    /// that pictures come from the screen now.
+    pub fn is_from_screen(&self) -> bool {
+        self.full_screen.as_ref().is_some_and(FullScreen::is_active)
+    }
+
+    /// Whether the same happens, but the screen cannot be copied either. The
+    /// picture then really stands still.
+    pub fn is_stuck(&self) -> bool {
+        self.full_screen
+            .as_ref()
+            .is_some_and(FullScreen::has_failed)
+    }
+
+    fn screen_frame(&mut self) -> Option<GpuFrame> {
+        let (texture, (width, height), in_use) = self.full_screen.as_mut()?.picture()?;
+        Some(GpuFrame {
+            gpu: self.gpu.clone(),
+            texture,
+            width,
+            height,
+            _owner: Owner::Us(in_use),
         })
     }
 
@@ -108,19 +230,27 @@ impl CaptureSession {
     /// Windows only sends a frame when the window's content changes, so a
     /// window that stands still gives [`Error::NoFrame`] after its first one.
     pub fn next_frame(&mut self, timeout: Duration) -> Result<GpuFrame> {
+        // A game that is in full screen already may give nothing at all.
+        const LOOK_EVERY: Duration = Duration::from_millis(100);
         let deadline = Instant::now() + timeout;
         loop {
-            if let Some(frame) = self.take_frame()? {
+            if let Some(frame) = self.latest_frame()? {
                 return Ok(frame);
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            if self.frame_ready.recv_timeout(left).is_err() {
+            let _ = self.frame_ready.recv_timeout(left.min(LOOK_EVERY));
+            if left.is_zero() {
                 return Err(Error::NoFrame(timeout));
             }
         }
     }
 
-    fn take_frame(&mut self) -> Result<Option<GpuFrame>> {
+    fn take_frame(&mut self) -> Result<Option<CloseOnDrop>> {
+        if self.display.look() {
+            self.tone_mapper = tone_mapper(&self.gpu, &self.display);
+            self.rebuild_pool(self.pool_size)?;
+        }
+
         let frame = match self.pool.TryGetNextFrame() {
             Ok(frame) => CloseOnDrop(frame),
             // An "error" with a success code means there was no frame.
@@ -133,23 +263,52 @@ impl CaptureSession {
         let size = frame.0.ContentSize()?;
         if size != self.pool_size && size.Width > 0 && size.Height > 0 {
             drop(frame);
-            self.pool
-                .Recreate(&self.device, PIXEL_FORMAT, FRAMES_IN_POOL, size)?;
-            self.pool_size = size;
+            self.rebuild_pool(size)?;
             return Ok(None);
         }
+        Ok(Some(frame))
+    }
+
+    fn rebuild_pool(&mut self, size: SizeInt32) -> Result<()> {
+        let format = pixel_format(&self.tone_mapper);
+        self.pool
+            .Recreate(&self.device, format, FRAMES_IN_POOL, size)?;
+        self.pool_size = size;
+        Ok(())
+    }
+
+    fn prepare(&mut self, frame: CloseOnDrop) -> Result<GpuFrame> {
+        let size = frame.0.ContentSize()?;
+        let width = size.Width.clamp(0, self.pool_size.Width) as u32;
+        let height = size.Height.clamp(0, self.pool_size.Height) as u32;
 
         let access: IDirect3DDxgiInterfaceAccess = frame.0.Surface()?.cast()?;
         // SAFETY: a captured surface is always backed by a D3D11 texture.
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
-        Ok(Some(GpuFrame {
+        let (texture, owner) = match &mut self.tone_mapper {
+            Some(mapper) => {
+                let (texture, in_use) = mapper.map(&texture, (width, height))?;
+                (texture, Owner::Us(in_use))
+            }
+            None => (texture, Owner::Windows(frame)),
+        };
+        Ok(GpuFrame {
             gpu: self.gpu.clone(),
             texture,
-            width: size.Width.max(0) as u32,
-            height: size.Height.max(0) as u32,
-            _frame: frame,
-        }))
+            width,
+            height,
+            _owner: owner,
+        })
     }
+}
+
+/// Without one, HDR pictures still work, but bright parts are plain white.
+fn tone_mapper(gpu: &Gpu, display: &DisplayWatch) -> Option<ToneMapper> {
+    ToneMapper::new(gpu, display.white()?).ok()
+}
+
+fn pixel_format(tone_mapper: &Option<ToneMapper>) -> DirectXPixelFormat {
+    if tone_mapper.is_some() { HDR } else { NORMAL }
 }
 
 impl Drop for CaptureSession {
@@ -168,15 +327,61 @@ pub struct GpuFrame {
     texture: ID3D11Texture2D,
     width: u32,
     height: u32,
-    _frame: CloseOnDrop,
+    _owner: Owner,
+}
+
+/// Whoever may draw into the frame's texture again once this is dropped.
+enum Owner {
+    Windows(#[expect(dead_code, reason = "only kept")] CloseOnDrop),
+    Us(#[expect(dead_code, reason = "only kept")] InUse),
 }
 
 impl GpuFrame {
+    /// The texture, which can be larger than the picture inside it. The
+    /// picture is the top left [`width`](Self::width) x [`height`](Self::height).
+    pub fn texture(&self) -> &ID3D11Texture2D {
+        &self.texture
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
     /// Copies the frame into normal memory. This waits for the GPU, so it
     /// suits screenshots and not recording.
     pub fn to_image(&self) -> Result<Image> {
+        self.read(|data, row_pitch| Image::from_bgra(self.width, self.height, row_pitch, data))?
+    }
+
+    /// Whether the picture is completely black, judged by a few rows of it.
+    pub fn is_black(&self) -> Result<bool> {
+        const ROWS: u32 = 9;
+        // Nearly black counts too, because some games never draw pure black.
+        const DARKEST: u8 = 4;
+        let size = (self.width, self.height);
+        let row_bytes = self.width as usize * 4;
         self.gpu
-            .read_texture(&self.texture, self.width, self.height)
+            .read_some_rows(&self.texture, size, ROWS, |data, row_pitch| {
+                data.chunks(row_pitch).all(|row| {
+                    // The fourth byte of a pixel is not a colour.
+                    row[..row_bytes.min(row.len())]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|pixel| pixel[..3].iter().all(|&value| value <= DARKEST))
+                })
+            })
+    }
+
+    /// Passes the frame's bytes to `use_bytes`, together with the number of
+    /// bytes from one row to the next. Pixels are blue, green, red, alpha.
+    /// Slow for the same reason as [`to_image`](Self::to_image).
+    pub fn read<T>(&self, use_bytes: impl FnOnce(&[u8], usize) -> T) -> Result<T> {
+        self.gpu.read_texture(&self.texture, use_bytes)
     }
 }
 

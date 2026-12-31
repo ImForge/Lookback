@@ -1,0 +1,29 @@
+name: A game is not recognised
+description: Add a game to the built-in list
+labels: [games]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        You can also add it yourself with a small pull request to
+        `crates/detect/games.toml`. That is an easy first contribution.
+  - type: input
+    id: name
+    attributes:
+      label: Name of the game
+    validations:
+      required: true
+  - type: input
+    id: exe
+    attributes:
+      label: Its program file
+      description: While the game runs, right-click it in Task Manager and choose "Go to details".
+      placeholder: Hades.exe
+    validations:
+      required: true
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: Did you try it?
+      options:
+        - label: I added the game to my own list, and Lookback records it
