@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lookback_audio::{Capture, Mixer, Source, Timeline};
+use lookback_audio::{Block, Capture, Denoiser, Listeners, Mixer, Part, Source, Timeline, fade};
 use lookback_buffer::Packet;
 use lookback_detect::voice_chat;
 use lookback_encode::AacEncoder;
@@ -23,8 +23,9 @@ const LATEST_ARRIVAL: Duration = Duration::from_millis(300);
 /// How often to look for a new or changed device.
 const CHECK_DEVICE_EVERY: Duration = Duration::from_secs(2);
 
-/// People let go of the key a little before their last word is over.
-const LAST_WORD: Duration = Duration::from_millis(300);
+/// The places in the mix of [`Track::Everything`].
+const PC_SOUND: usize = 0;
+const MICROPHONE: usize = 1;
 
 /// What ends up on one sound track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +33,8 @@ pub enum Track {
     /// The PC's sound and the microphone together.
     Everything,
     PcSound,
-    Microphone,
+    /// All of the voice, or only what was said in one place.
+    Microphone(Part),
     VoiceChat,
     /// Everything except voice chat.
     Rest,
@@ -42,8 +44,7 @@ impl Track {
     /// Its place in the mix of [`Track::Everything`].
     fn mixer_input(self) -> Option<usize> {
         match self {
-            Self::PcSound => Some(0),
-            Self::Microphone => Some(1),
+            Self::PcSound => Some(PC_SOUND),
             _ => None,
         }
     }
@@ -54,7 +55,7 @@ impl Track {
         match self {
             Self::Everything => None,
             Self::PcSound => Some(Source::PcSound),
-            Self::Microphone => Some(Source::Microphone(microphone.to_owned())),
+            Self::Microphone(_) => Some(Source::Microphone(microphone.to_owned())),
             Self::VoiceChat => voice_chat().map(Source::Program),
             // Without such an app, leave out Lookback's own short sounds.
             Self::Rest => Some(Source::AllExcept(
@@ -64,7 +65,8 @@ impl Track {
     }
 }
 
-/// Records one track until told to stop.
+/// Records one track until told to stop. The microphone has
+/// [`run_microphone`].
 ///
 /// Problems with a device never end the recording. The track is silent until
 /// the device works again or another one takes its place.
@@ -85,15 +87,9 @@ pub fn run(
     let mut timeline = Timeline::default();
     let mut packets = Vec::new();
     let mut device = Device::new(track, &shared.microphone);
-    let mut talk = Talk::new(&shared.talk_keys);
 
     while !shared.stop.load(Ordering::Relaxed) {
-        let volume = match track {
-            Track::Microphone if !talk.is_on(is_held) => 0,
-            Track::Microphone => shared.microphone_volume.load(Ordering::Relaxed),
-            _ => 100,
-        };
-        device.read(clock, volume, &mut timeline);
+        device.read(clock, &mut timeline);
         timeline.silence_until(clock.now().saturating_sub(LATEST_ARRIVAL));
         while let Some(block) = timeline.next_block() {
             if let Some((input, mixer)) = mixer {
@@ -105,6 +101,81 @@ pub fn run(
         thread::sleep(COLLECT_EVERY);
     }
     Ok(())
+}
+
+/// Records the microphone until told to stop, on one track or more. `parts`
+/// says what is on each of them, and the place of the track.
+///
+/// It is only opened once, and noise is taken out before the voice is divided,
+/// so that more tracks hardly cost anything.
+pub fn run_microphone(
+    parts: &[(Part, usize)],
+    clock: Clock,
+    shared: &Shared,
+    mixer: Option<&Mutex<Mixer>>,
+) -> Result<()> {
+    let mut device = Device::new(Track::Microphone(Part::All), &shared.microphone);
+    let mut timeline = Timeline::default();
+    let mut denoiser = shared.reduce_noise.then(Denoiser::default);
+    let mut listeners = Listeners::new(&shared.voice);
+    let mut tracks = Vec::new();
+    for &(part, place) in parts {
+        tracks.push((VoiceTrack::new(part), place, AacEncoder::new()?));
+    }
+    let mut mixed = VoiceTrack::new(Part::All);
+    let mut packets = Vec::new();
+
+    while !shared.stop.load(Ordering::Relaxed) {
+        listeners.look(clock.now(), is_held);
+        device.read(clock, &mut timeline);
+        timeline.silence_until(clock.now().saturating_sub(LATEST_ARRIVAL));
+        let volume = shared.microphone_volume.load(Ordering::Relaxed) as f32 / 100.0;
+        while let Some(block) = match &mut denoiser {
+            Some(denoiser) => {
+                while let Some(block) = timeline.next_block() {
+                    denoiser.add(&block);
+                }
+                denoiser.next_block()
+            }
+            None => timeline.next_block(),
+        } {
+            if let Some(mixer) = mixer {
+                let block = mixed.take(&block, &mut listeners, volume);
+                lock(mixer).add(MICROPHONE, &block);
+            }
+            for (track, place, encoder) in &mut tracks {
+                let block = track.take(&block, &mut listeners, volume);
+                encoder.encode(block.time, &block.samples, &mut packets)?;
+                store(&mut packets, *place, shared);
+            }
+        }
+        thread::sleep(COLLECT_EVERY);
+    }
+    Ok(())
+}
+
+/// One part of the voice.
+struct VoiceTrack {
+    part: Part,
+    /// How loud it was at the end of the last block.
+    volume: f32,
+}
+
+impl VoiceTrack {
+    fn new(part: Part) -> Self {
+        Self { part, volume: 0.0 }
+    }
+
+    /// The block as it is on this track, which is silent if the person talked
+    /// to somebody else.
+    fn take(&mut self, block: &Block, listeners: &mut Listeners, volume: f32) -> Block {
+        let volume = match listeners.heard(block, self.part) {
+            true => volume,
+            false => 0.0,
+        };
+        let before = std::mem::replace(&mut self.volume, volume);
+        fade(block, before, volume)
+    }
 }
 
 /// Records what the threads of the other tracks put into the mixer.
@@ -141,33 +212,7 @@ fn store(packets: &mut Vec<Packet>, place: usize, shared: &Shared) {
     }
 }
 
-/// Follows the keys that the person talks with in the game.
-///
-/// It only looks whether they are held. The game gets them as always.
-struct Talk<'a> {
-    keys: &'a [u16],
-    held_at: Option<Instant>,
-}
-
-impl<'a> Talk<'a> {
-    fn new(keys: &'a [u16]) -> Self {
-        Self {
-            keys,
-            held_at: None,
-        }
-    }
-
-    fn is_on(&mut self, is_held: impl Fn(u16) -> bool) -> bool {
-        if self.keys.is_empty() {
-            return true;
-        }
-        if self.keys.iter().any(|&key| is_held(key)) {
-            self.held_at = Some(Instant::now());
-        }
-        self.held_at.is_some_and(|at| at.elapsed() < LAST_WORD)
-    }
-}
-
+/// Only looks whether the key is down. The game gets it as always.
 fn is_held(key: u16) -> bool {
     // SAFETY: this accepts any number.
     let state = unsafe { GetAsyncKeyState(key.into()) };
@@ -220,7 +265,7 @@ impl<'a> Device<'a> {
         }
     }
 
-    fn read(&mut self, clock: Clock, volume: u32, timeline: &mut Timeline) {
+    fn read(&mut self, clock: Clock, timeline: &mut Timeline) {
         if self.checked.elapsed() >= CHECK_DEVICE_EVERY {
             self.checked = Instant::now();
             let source = self.track.source(self.microphone);
@@ -236,52 +281,13 @@ impl<'a> Device<'a> {
             return;
         };
         let result = capture.read(|heard_at, samples| {
-            let Some(time) = clock.at_system_time(heard_at) else {
-                return;
-            };
-            if volume == 100 {
+            if let Some(time) = clock.at_system_time(heard_at) {
                 timeline.push(time, samples);
-            } else {
-                timeline.push(time, &with_volume(samples, volume));
             }
         });
         if let Err(error) = result {
             tracing::warn!(track = ?self.track, %error, "sound device stopped");
             self.capture = None;
         }
-    }
-}
-
-fn with_volume(samples: &[i16], percent: u32) -> Vec<i16> {
-    let louder = |sample: &i16| {
-        let sample = i64::from(*sample) * i64::from(percent) / 100;
-        // Too loud becomes as loud as possible.
-        sample.clamp(i16::MIN.into(), i16::MAX.into()) as i16
-    };
-    samples.iter().map(louder).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hears_only_while_a_talk_key_is_held() {
-        assert!(Talk::new(&[]).is_on(|_| false), "there are no keys");
-        let mut talk = Talk::new(&[0x56, 0x05]);
-        assert!(!talk.is_on(|_| false));
-        assert!(!talk.is_on(|key| key == 0x57));
-        assert!(talk.is_on(|key| key == 0x05));
-        assert!(talk.is_on(|_| false), "the last word is kept");
-        thread::sleep(LAST_WORD);
-        assert!(!talk.is_on(|_| false));
-    }
-
-    #[test]
-    fn volume_never_wraps_around() {
-        let samples = [100, -100, 20_000, i16::MIN];
-        assert_eq!(with_volume(&samples, 0), [0; 4]);
-        assert_eq!(with_volume(&samples, 50), [50, -50, 10_000, -16_384]);
-        assert_eq!(with_volume(&samples, 400), [400, -400, i16::MAX, i16::MIN]);
     }
 }

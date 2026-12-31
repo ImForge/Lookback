@@ -31,6 +31,7 @@ criterion = { version = "0.6", default-features = false }
 clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "x11"] }
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
+nnnoiseless = { version = "0.5", default-features = false }
 png = "0.18"
 fs4 = "1"
 serde = { version = "1", features = ["derive"] }
@@ -48,6 +49,10 @@ windows = "0.101"
 windows-core = "0.101"
 windows-registry = "0.101"
 winresource = "0.1"
+
+# Without optimizing, reducing noise takes longer than the sound plays.
+[profile.dev.package.nnnoiseless]
+opt-level = 3
 
 # What people download: smaller and faster, but slower to build.
 [profile.release]

@@ -14,7 +14,7 @@ use std::{
 
 use common::{COLOUR, open_test_window};
 use lookback_capture::{Target, WindowInfo, find_window};
-use lookback_recorder::{Recorder, Settings};
+use lookback_recorder::{Recorder, Settings, Talk, Voice};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
@@ -149,7 +149,8 @@ fn leaves_out_the_time_that_the_window_is_minimized() {
         voice_chat: false,
         microphone: false,
         microphone_name: String::new(),
-        talk_keys: Vec::new(),
+        voice: Voice::Together(Talk::Always),
+        reduce_noise: false,
     };
     let recorder = Recorder::start(&Target::Window(window.clone()), settings.clone()).unwrap();
     let length = || recorder.clip(settings.length).unwrap().length();
@@ -187,7 +188,8 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         voice_chat: false,
         microphone: false,
         microphone_name: String::new(),
-        talk_keys: Vec::new(),
+        voice: Voice::Together(Talk::Always),
+        reduce_noise: false,
     };
     let mut recorder = Recorder::start(&Target::Window(window.clone()), settings.clone()).unwrap();
 

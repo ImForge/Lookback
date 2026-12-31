@@ -9,7 +9,7 @@ use std::{
 use lookback_capture::Target;
 use lookback_config::Config;
 use lookback_detect::{Games, find_running};
-use lookback_recorder::Recorder;
+use lookback_recorder::{Recorder, Voice};
 use lookback_storage::{LongClip, size_text};
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     library, notify,
     session::{
         Microphone, Waiting, find_screen, recover_sessions, save_clip, start, start_session,
-        stop_session, talk_keys,
+        stop_session, voice,
     },
     tray::{Action, Tray},
     window,
@@ -608,9 +608,13 @@ fn ask_for_hotkeys(config: &Config) -> anyhow::Result<Hotkeys> {
 }
 
 /// The sound that is recorded. Its volume can change at any time.
-fn sources(config: &Config) -> (bool, Option<(&str, Vec<u16>)>, bool) {
+fn sources(config: &Config) -> (bool, Option<(&str, Voice, bool)>, bool) {
     let audio = &config.audio;
-    let microphone = (audio.microphone_name.as_str(), talk_keys(config));
+    let microphone = (
+        audio.microphone_name.as_str(),
+        voice(config),
+        audio.reduce_noise,
+    );
     let microphone = audio.microphone.then_some(microphone);
     (audio.pc_sound, microphone, audio.voice_chat)
 }

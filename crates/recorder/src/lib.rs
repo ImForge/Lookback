@@ -26,7 +26,8 @@ use std::{
 };
 
 use clock::Clock;
-use lookback_audio::Mixer;
+pub use lookback_audio::{CHAT_VOICE, GAME_VOICE, Record, Talk, Voice};
+use lookback_audio::{Mixer, Part};
 use lookback_buffer::{Packet, Pause, RingBuffer};
 use lookback_capture::Target;
 use lookback_mux::{Audio, SessionFormat, Video};
@@ -73,9 +74,10 @@ pub struct Settings {
     pub microphone: bool,
     /// Its name in Windows. Empty for the one that Windows uses.
     pub microphone_name: String,
-    /// Windows' numbers of the keys to talk with. If there are any, the
-    /// microphone is silent while none of them is held.
-    pub talk_keys: Vec<u16>,
+    /// When the microphone is recorded, and on which tracks.
+    pub voice: Voice,
+    /// Take noise out of the microphone.
+    pub reduce_noise: bool,
     /// Record voice chat apps as a track of their own, and everything except
     /// them as another one.
     pub voice_chat: bool,
@@ -162,7 +164,8 @@ struct Shared {
     /// In percent.
     microphone_volume: AtomicU32,
     microphone: String,
-    talk_keys: Vec<u16>,
+    voice: Voice,
+    reduce_noise: bool,
 }
 
 struct Recording {
@@ -219,6 +222,22 @@ impl Shared {
     }
 }
 
+/// Starts a thread for one source of sound.
+fn record_sound(
+    track: Track,
+    shared: &Arc<Shared>,
+    mixer: &Option<Arc<Mutex<Mixer>>>,
+    run: impl FnOnce(&Shared, Option<&Mutex<Mixer>>) -> Result<()> + Send + 'static,
+) -> JoinHandle<()> {
+    let (shared, mixer) = (shared.clone(), mixer.clone());
+    thread::spawn(move || {
+        // Video without sound is better than no video.
+        if let Err(error) = run(&shared, mixer.as_deref()) {
+            tracing::error!(?track, %error, "recording without this sound");
+        }
+    })
+}
+
 impl Recorder {
     /// Starts recording. Returns once capture and video encoding both work.
     pub fn start(target: &Target, settings: Settings) -> Result<Self> {
@@ -226,16 +245,32 @@ impl Recorder {
         // everything. The separate ones are for video editors.
         let mix = settings.pc_sound && settings.microphone;
         let mixer = mix.then(|| Arc::new(Mutex::new(Mixer::default())));
+        let voice: &[_] = match settings.microphone {
+            true => settings.voice.tracks(),
+            false => &[],
+        };
+        // Without the PC's sound, there is nothing to mix the voice with.
+        let whole_voice = !mix && voice.len() > 1;
+        let microphone = |&(part, name)| (Track::Microphone(part), name);
         let tracks: Vec<(Track, &str)> = [
             (mix, Track::Everything, EVERYTHING),
+            (whole_voice, Track::Microphone(Part::All), EVERYTHING),
             (settings.pc_sound, Track::PcSound, "PC sound"),
-            (settings.microphone, Track::Microphone, "Microphone"),
-            (settings.voice_chat, Track::VoiceChat, "Voice chat"),
-            (settings.voice_chat, Track::Rest, "Without voice chat"),
         ]
         .into_iter()
         .filter(|(wanted, ..)| *wanted)
         .map(|(_, track, name)| (track, name))
+        .chain(voice.iter().map(microphone))
+        .chain(
+            settings
+                .voice_chat
+                .then_some((Track::VoiceChat, "Voice chat")),
+        )
+        .chain(
+            settings
+                .voice_chat
+                .then_some((Track::Rest, "Without voice chat")),
+        )
         .collect();
 
         let shared = Arc::new(Shared {
@@ -260,7 +295,8 @@ impl Recorder {
             stuck: AtomicBool::new(false),
             microphone_volume: AtomicU32::new(100),
             microphone: settings.microphone_name.clone(),
-            talk_keys: settings.talk_keys.clone(),
+            voice: settings.voice.clone(),
+            reduce_noise: settings.reduce_noise,
         });
 
         let clock = Clock::start();
@@ -274,20 +310,30 @@ impl Recorder {
                     .inspect_err(|error| tracing::error!(%error, "recording stopped"))
             }
         });
-        let sound = tracks
-            .into_iter()
-            .enumerate()
-            .map(|(place, (track, _))| {
-                let shared = shared.clone();
-                let mixer = mixer.clone();
-                thread::spawn(move || {
-                    // Video without sound is better than no video.
-                    if let Err(error) = sound::run(track, place, clock, &shared, mixer.as_deref()) {
-                        tracing::error!(?track, %error, "recording without this sound");
-                    }
-                })
-            })
-            .collect();
+        // One thread reads the microphone for all of its tracks.
+        let mut parts = Vec::new();
+        let mut sound = Vec::new();
+        for (place, (track, _)) in tracks.into_iter().enumerate() {
+            if let Track::Microphone(part) = track {
+                parts.push((part, place));
+                continue;
+            }
+            sound.push(record_sound(
+                track,
+                &shared,
+                &mixer,
+                move |shared, mixer| sound::run(track, place, clock, shared, mixer),
+            ));
+        }
+        if !parts.is_empty() {
+            let track = Track::Microphone(Part::All);
+            sound.push(record_sound(
+                track,
+                &shared,
+                &mixer,
+                move |shared, mixer| sound::run_microphone(&parts, clock, shared, mixer),
+            ));
+        }
 
         let mut recorder = Self {
             settings,

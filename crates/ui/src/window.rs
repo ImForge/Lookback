@@ -7,7 +7,7 @@ use eframe::{
         Layout, Margin, Panel, Rect, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
     },
 };
-use lookback_config::Config;
+use lookback_config::{Config, Record};
 
 use crate::{
     Status, System,
@@ -172,10 +172,14 @@ impl Window {
             ui.add_space(3.0);
             theme::space_bar(ui, config, self.clips.used_bytes());
             ui.add_space(12.0);
-            let microphone = match (config.audio.microphone, config.audio.push_to_talk) {
-                (false, _) => "Your microphone is off",
-                (true, false) => "Your microphone is recorded",
-                (true, true) => "Records you while you talk",
+            let audio = &config.audio;
+            let microphone = match audio.split_record {
+                _ if !audio.microphone => "Your microphone is off",
+                Record::Both if audio.split_microphone => "Records game and chat voice",
+                Record::Game if audio.split_microphone => "Records your voice in the game",
+                Record::Chat if audio.split_microphone => "Records your voice in chat",
+                _ if audio.push_to_talk => "Records you while you talk",
+                _ => "Your microphone is recorded",
             };
             // From the bottom up, the height has to be known before.
             let id = ui.scope_id().with("state");
@@ -311,9 +315,10 @@ pub(crate) mod tests {
         rc::Rc,
     };
 
-    use eframe::egui::{Key, Modifiers, Role};
+    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Role};
     use egui_kittest::{Harness, kittest::Queryable};
     use lookback_buffer::Packet;
+    use lookback_config::Talk;
     use lookback_mux::{Movie, Video, write_mp4};
     use lookback_storage::{Details, Library, Rules};
     use tempfile::TempDir;
@@ -806,6 +811,37 @@ pub(crate) mod tests {
         let audio = fake.saved.borrow().last().unwrap().audio.clone();
         assert!(audio.push_to_talk);
         assert_eq!(audio.talk_keys, ["V", "U"]);
+    }
+
+    #[test]
+    fn the_voice_can_be_split() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Sound");
+        click(&mut window, "Split it: my game and voice chat apart");
+        // A side button of the mouse for the game.
+        click(&mut window, "V");
+        window.event(Event::PointerButton {
+            pos: Pos2::ZERO,
+            button: PointerButton::Extra1,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        window.run_steps(6);
+        click(&mut window, "Reduce noise");
+        window.run_steps(6);
+        let audio = fake.saved.borrow().last().unwrap().audio.clone();
+        assert!(audio.split_microphone && audio.reduce_noise);
+        assert_eq!(audio.talk_keys, ["Mouse button 4"]);
+        assert_eq!(
+            (audio.game_talk, audio.chat_talk),
+            (Talk::Hold, Talk::Always)
+        );
+        window.get_by_label("Records game and chat voice");
+
+        click(&mut window, "Record it all the time");
+        window.run_steps(6);
+        let audio = fake.saved.borrow().last().unwrap().audio.clone();
+        assert!(!audio.split_microphone && !audio.push_to_talk);
     }
 
     #[test]
