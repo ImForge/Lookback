@@ -78,6 +78,7 @@ impl Library {
 
     /// Saves a clip if the rules allow it.
     ///
+    /// It goes in a folder named after its title, such as the game.
     /// `max_bytes` is the most that `write` will write. The clip gets its real
     /// name only once it is complete, and old clips are deleted only after
     /// that, so a failure at any point loses nothing.
@@ -98,7 +99,9 @@ impl Library {
         let free = fs4::available_space(&self.folder)?;
         let plan = decide(&self.rules, &stored, free, max_bytes)?;
 
-        let path = free_path(&self.folder, name);
+        let folder = self.folder.join(folder_name(&details.title));
+        fs::create_dir_all(&folder)?;
+        let path = free_path(&folder, name);
         let unfinished = path.with_extension("mp4.part");
         let finish = || {
             write(&unfinished).map_err(|error| Error::Write(error.into()))?;
@@ -186,6 +189,40 @@ fn delete(clip: &Clip) -> io::Result<()> {
     }
 }
 
+/// Changes a title into something Windows accepts as a folder name.
+fn folder_name(title: &str) -> String {
+    let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
+    let clean: String = title
+        .chars()
+        .map(|c| if allowed(c) { c } else { ' ' })
+        .take(80)
+        .collect();
+    let words: Vec<&str> = clean.split_whitespace().collect();
+    let name = words.join(" ");
+    // Names cannot end in a dot, and a leading one hides or escapes folders.
+    let name = name.trim_matches(['.', ' ']);
+
+    // Windows still reserves a few names from the 1980s for devices.
+    let base = name.split('.').next().unwrap_or_default().trim();
+    let device = |prefix: &str| {
+        base.get(..3)
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            && base.len() == 4
+            && base.ends_with(|c: char| c.is_ascii_digit())
+    };
+    let reserved = ["con", "prn", "aux", "nul"]
+        .iter()
+        .any(|word| base.eq_ignore_ascii_case(word))
+        || device("com")
+        || device("lpt");
+
+    match name {
+        "" => "Other".to_owned(),
+        _ if reserved => format!("{name} clips"),
+        _ => name.to_owned(),
+    }
+}
+
 /// Adds a number if the name is taken.
 fn free_path(folder: &Path, name: &str) -> PathBuf {
     let first = folder.join(format!("{name}.mp4"));
@@ -194,4 +231,27 @@ fn free_path(folder: &Path, name: &str) -> PathBuf {
         .chain(others)
         .find(|path| !path.exists())
         .expect("the list of names never ends")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_names_are_safe() {
+        for (title, expected) in [
+            ("Baldur's Gate 3", "Baldur's Gate 3"),
+            ("NieR:Automata™", "NieR Automata™"),
+            ("a/b\\c - Notepad", "a b c - Notepad"),
+            ("..", "Other"),
+            ("../../Windows", "Windows"),
+            ("Vampire Survivors.", "Vampire Survivors"),
+            ("", "Other"),
+            ("Con", "Con clips"),
+            ("com1.txt", "com1.txt clips"),
+            ("Control", "Control"),
+        ] {
+            assert_eq!(folder_name(title), expected);
+        }
+    }
 }

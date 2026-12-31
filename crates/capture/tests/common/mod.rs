@@ -16,6 +16,7 @@ use windows::{
 };
 
 /// Red, green, blue.
+#[allow(dead_code)] // not every test looks at the picture
 pub const COLOUR: [u8; 3] = [200, 40, 90];
 
 extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {

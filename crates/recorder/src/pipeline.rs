@@ -15,6 +15,10 @@ const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(3);
 /// encoder handles.
 const MAX_SIZE: (u32, u32) = (3840, 2160);
 
+/// How long a window must keep a new size before it counts. Resizing by hand
+/// passes through many sizes.
+const SIZE_SETTLES_AFTER: Duration = Duration::from_secs(3);
+
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
 /// Records until told to stop or until the window closes.
@@ -55,6 +59,7 @@ pub fn run(
     // encode the last picture again. That costs almost nothing.
     let mut number = frames_due(clock.now(), settings.fps);
     let mut packets = Vec::new();
+    let mut right_size_at = Instant::now();
     let mut stats = Stats::new(Instant::now());
     while !shared.stop.load(Ordering::Relaxed) && !session.is_closed() {
         let time = frame_time(number, settings.fps);
@@ -64,6 +69,12 @@ pub fn run(
             frame = newer;
         }
         let began = Instant::now();
+        if video_size(frame.width(), frame.height()) == (width, height) {
+            right_size_at = began;
+        }
+        let changed = began - right_size_at > SIZE_SETTLES_AFTER;
+        shared.size_changed.store(changed, Ordering::Relaxed);
+
         let accepted = encoder.encode(&frame, time, &mut packets)?;
         stats.add(began.elapsed(), accepted);
         store(&mut packets, encoder.as_ref(), shared);

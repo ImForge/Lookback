@@ -16,6 +16,7 @@ lookback-audio = { path = "crates/audio" }
 lookback-buffer = { path = "crates/buffer" }
 lookback-capture = { path = "crates/capture" }
 lookback-config = { path = "crates/config" }
+lookback-detect = { path = "crates/detect" }
 lookback-encode = { path = "crates/encode" }
 lookback-mux = { path = "crates/mux" }
 lookback-recorder = { path = "crates/recorder" }

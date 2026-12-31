@@ -149,9 +149,11 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
 
     // Players of windowed games resize the window, so do that halfway.
     thread::sleep(Duration::from_secs(2));
+    assert!(!recorder.size_changed());
     resize(&window, 500, 300);
-    thread::sleep(Duration::from_secs(2));
+    thread::sleep(Duration::from_secs(4));
     assert!(recorder.is_running());
+    assert!(recorder.size_changed());
 
     let folder = std::env::temp_dir().join("lookback-recorder-test");
     std::fs::create_dir_all(&folder).unwrap();

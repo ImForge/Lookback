@@ -27,7 +27,7 @@ fn save(library: &Library, name: &str, saved_at: u64, bytes: usize) -> Result<()
 }
 
 fn names(folder: &TempDir) -> Vec<String> {
-    let mut names: Vec<_> = fs::read_dir(folder.path())
+    let mut names: Vec<_> = fs::read_dir(folder.path().join("Test"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -53,10 +53,10 @@ fn replaces_the_oldest_clip_and_its_details() {
 #[test]
 fn never_deletes_favorites_or_other_peoples_videos() {
     let (folder, library) = open(RULES);
-    fs::write(folder.path().join("holiday.mp4"), [0; 40]).unwrap();
     save(&library, "a", 1, 40).unwrap();
+    fs::write(folder.path().join("Test/holiday.mp4"), [0; 40]).unwrap();
     let favorite = library.set_newest_favorite(true).unwrap().unwrap();
-    assert_eq!(favorite.path, folder.path().join("a.mp4"));
+    assert_eq!(favorite.path, folder.path().join("Test/a.mp4"));
 
     let refused = save(&library, "b", 2, 40);
     assert!(matches!(refused, Err(Error::Refused(Refusal::Protected))));
@@ -68,7 +68,7 @@ fn never_deletes_favorites_or_other_peoples_videos() {
 }
 
 #[test]
-fn counts_clips_in_game_folders() {
+fn counts_clips_of_all_games() {
     let (folder, library) = open(Rules {
         overwrite_oldest: false,
         ..RULES

@@ -130,6 +130,7 @@ pub struct Recorder {
 struct Shared {
     recording: Mutex<Recording>,
     stop: AtomicBool,
+    size_changed: AtomicBool,
 }
 
 struct Recording {
@@ -182,6 +183,7 @@ impl Recorder {
                     .collect(),
             }),
             stop: AtomicBool::new(false),
+            size_changed: AtomicBool::new(false),
         });
 
         let clock = Clock::start();
@@ -189,7 +191,10 @@ impl Recorder {
         let video = thread::spawn({
             let shared = shared.clone();
             let window = window.clone();
-            move || pipeline::run(&window, settings, clock, &shared, ready)
+            move || {
+                pipeline::run(&window, settings, clock, &shared, ready)
+                    .inspect_err(|error| tracing::error!(%error, "recording stopped"))
+            }
         });
         let sound = sources
             .into_iter()
@@ -223,6 +228,15 @@ impl Recorder {
     /// still be saved after that.
     pub fn is_running(&self) -> bool {
         self.video.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// Whether the window has had another size than the video for a while.
+    ///
+    /// The video keeps its size and scales the picture to fit. That is fine for
+    /// a short change, but games often start in a tiny window. A new recording
+    /// gets the right size.
+    pub fn size_changed(&self) -> bool {
+        self.shared.size_changed.load(Ordering::Relaxed)
     }
 
     /// Takes the last [`Settings::length`] out of memory. This is quick, and

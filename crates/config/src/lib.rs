@@ -75,6 +75,11 @@ impl Config {
         Ok(folders.config_dir().join("config.toml"))
     }
 
+    /// Where the person's own list of games is.
+    pub fn games_path() -> Result<PathBuf, Error> {
+        Ok(Self::default_path()?.with_file_name("games.toml"))
+    }
+
     /// Reads the settings, and creates the file if there is none.
     pub fn load(path: &Path) -> Result<Self, Error> {
         let io_error = |source| Error::Io {

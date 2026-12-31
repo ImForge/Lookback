@@ -1,0 +1,62 @@
+use std::collections::HashMap;
+
+use lookback_capture::{WindowInfo, list_windows};
+use windows::{
+    Win32::{Foundation::CloseHandle, System::Diagnostics::ToolHelp::*},
+    core::Result,
+};
+
+use crate::Games;
+
+/// Finds the frontmost open window that belongs to a known game, and returns
+/// it with the game's name.
+pub fn find_running(games: &Games) -> lookback_capture::Result<Option<(String, WindowInfo)>> {
+    let programs = running_programs()?;
+    let found = list_windows()?.into_iter().find_map(|window| {
+        let exe = programs.get(&window.process_id)?;
+        let name = games.recognise(exe, &window.title)?.to_owned();
+        Some((name, window))
+    });
+    Ok(found)
+}
+
+/// The program file name of every running process, by process id.
+fn running_programs() -> Result<HashMap<u32, String>> {
+    let mut programs = HashMap::new();
+    // SAFETY: `entry` has its size filled in, as Windows requires, and the
+    // snapshot is closed once.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more.is_ok() {
+            let name = &entry.szExeFile;
+            let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            programs.insert(
+                entry.th32ProcessID,
+                String::from_utf16_lossy(&name[..length]),
+            );
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot)?;
+    }
+    Ok(programs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sees_this_program() {
+        let programs = running_programs().unwrap();
+        let own = std::env::current_exe().unwrap();
+        assert_eq!(
+            programs[&std::process::id()].as_str(),
+            own.file_name().unwrap().to_str().unwrap()
+        );
+    }
+}

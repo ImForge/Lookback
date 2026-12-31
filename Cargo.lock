@@ -371,8 +371,10 @@ dependencies = [
  "global-hotkey",
  "lookback-capture",
  "lookback-config",
+ "lookback-detect",
  "lookback-recorder",
  "lookback-storage",
+ "tracing",
  "tracing-subscriber",
  "windows",
 ]
@@ -406,6 +408,17 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "lookback-detect"
+version = "0.1.0"
+dependencies = [
+ "lookback-capture",
+ "serde",
+ "thiserror",
+ "toml",
+ "windows",
 ]
 
 [[package]]

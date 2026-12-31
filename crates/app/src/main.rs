@@ -4,6 +4,10 @@ mod cli;
 mod library;
 #[cfg(windows)]
 mod record;
+#[cfg(windows)]
+mod session;
+#[cfg(windows)]
+mod watch;
 
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
