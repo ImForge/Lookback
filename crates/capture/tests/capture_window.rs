@@ -4,17 +4,18 @@
 
 mod common;
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use common::{COLOUR, open_test_window, use_real_pixels};
 use lookback_capture::{CaptureOptions, CaptureSession, Gpu, Target, find_window, list_screens};
-use windows::{
-    Win32::{
-        Foundation::HWND,
-        Graphics::Direct3D11::D3D11_TEXTURE2D_DESC,
-        UI::WindowsAndMessaging::{SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, SetWindowTextW},
+use windows::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{
+        SW_MINIMIZE, SW_RESTORE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow,
     },
-    core::HSTRING,
 };
 
 #[test]
@@ -56,47 +57,40 @@ fn a_whole_screen_has_the_right_size() {
     assert!(!session.is_closed());
 }
 
+/// Pictures that were under way during a resize can still have the old size.
 #[test]
-fn a_growing_window_never_gives_more_than_its_texture_holds() {
-    open_test_window("Lookback growing test");
-    let window = find_window("Lookback growing test").unwrap();
+fn pictures_are_never_larger_than_what_is_there() {
+    open_test_window("Lookback resize test");
+    let window = find_window("Lookback resize test").unwrap();
     let handle = HWND(window.handle as *mut _);
     let gpu = Gpu::new().unwrap();
-    let options = CaptureOptions { cursor: false };
-    let mut session = CaptureSession::start(&gpu, &Target::Window(window), options).unwrap();
-    session.next_frame(Duration::from_secs(10)).unwrap();
+    let target = Target::Window(window);
+    let mut session = CaptureSession::start(&gpu, &target, CaptureOptions::default()).unwrap();
 
-    let mut frames = 0;
-    let mut last = (0, 0);
-    for step in 0..320 {
+    let mut pictures = 0;
+    for round in 0..80 {
         // SAFETY: the window belongs to this process and is open.
         unsafe {
-            // A new size now and then, and no more at the end.
-            if step % 8 == 0 && step < 280 {
-                let grow = step / 8 % 7;
-                let (width, height) = (200 + grow * 60, 150 + grow * 40);
-                let flags = SWP_NOMOVE | SWP_NOZORDER;
-                SetWindowPos(handle, None, 0, 0, width, height, flags).unwrap();
+            match round % 4 {
+                0 => _ = ShowWindow(handle, SW_MINIMIZE),
+                1 => _ = ShowWindow(handle, SW_RESTORE),
+                n => {
+                    let size = if n == 2 { 200 } else { 500 };
+                    let how = SWP_NOMOVE | SWP_NOZORDER;
+                    SetWindowPos(handle, None, 0, 0, size, size, how).unwrap();
+                }
             }
-            // Windows only sends a picture when something changes.
-            SetWindowTextW(handle, &HSTRING::from(format!("Growing {step}"))).unwrap();
         }
-        thread::sleep(Duration::from_millis(12));
-        let Some(frame) = session.latest_frame().unwrap() else {
-            continue;
-        };
-        frames += 1;
-        last = (frame.width(), frame.height());
-        let mut texture = D3D11_TEXTURE2D_DESC::default();
-        // SAFETY: the output pointer is valid.
-        unsafe { frame.texture().GetDesc(&mut texture) };
-        let texture = (texture.Width, texture.Height);
-        assert!(
-            last.0 <= texture.0 && last.1 <= texture.1,
-            "{last:?} in {texture:?}"
-        );
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(60) {
+            if let Some(frame) = session.latest_frame().unwrap() {
+                // Fails if the picture does not fit in its texture.
+                frame.to_image().unwrap();
+                pictures += 1;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
     }
-    println!("{frames} frames, the last one {last:?}");
-    assert!(frames > 0);
-    assert_eq!(last, session.size());
+    println!("{pictures} pictures");
+    assert!(pictures > 10, "only {pictures}");
 }

@@ -19,10 +19,7 @@ use windows::{
     },
     Win32::{
         Foundation::HWND,
-        Graphics::{
-            Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D},
-            Gdi::HMONITOR,
-        },
+        Graphics::{Direct3D11::ID3D11Texture2D, Gdi::HMONITOR},
         System::WinRT::{
             Direct3D11::IDirect3DDxgiInterfaceAccess,
             Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -262,9 +259,13 @@ impl CaptureSession {
         };
 
         // After a resize, frames keep the old texture size until the pool is
-        // rebuilt. Skip this frame, because part of it may be cut off.
+        // rebuilt, and one that was already under way can still have it after
+        // that. Skip this frame, because part of it may be cut off. Rebuilding
+        // makes Windows send a new one, also if the window stands still.
         let size = frame.0.ContentSize()?;
-        if size != self.pool_size && size.Width > 0 && size.Height > 0 {
+        let texture = frame.0.Surface()?.Description()?;
+        let cut_off = texture.Width < size.Width || texture.Height < size.Height;
+        if (size != self.pool_size || cut_off) && size.Width > 0 && size.Height > 0 {
             drop(frame);
             self.rebuild_pool(size)?;
             return Ok(None);
@@ -281,16 +282,13 @@ impl CaptureSession {
     }
 
     fn prepare(&mut self, frame: CloseOnDrop) -> Result<GpuFrame> {
-        let texture = frame.texture()?;
-        // Never promise more than the texture holds: whoever reads the pixels
-        // relies on it. While a window grows step by step, as when it comes
-        // back from minimized, a frame with an old, smaller texture can still
-        // arrive after the pool was rebuilt.
         let size = frame.0.ContentSize()?;
-        let (texture_width, texture_height) = texture_size(&texture);
-        let width = size.Width.clamp(0, texture_width) as u32;
-        let height = size.Height.clamp(0, texture_height) as u32;
+        let width = size.Width.clamp(0, self.pool_size.Width) as u32;
+        let height = size.Height.clamp(0, self.pool_size.Height) as u32;
 
+        let access: IDirect3DDxgiInterfaceAccess = frame.0.Surface()?.cast()?;
+        // SAFETY: a captured surface is always backed by a D3D11 texture.
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
         let (texture, owner) = match &mut self.tone_mapper {
             Some(mapper) => {
                 let (texture, in_use) = mapper.map(&texture, (width, height))?;
@@ -393,21 +391,6 @@ impl GpuFrame {
 
 /// Gives the frame's texture back to Windows when dropped.
 struct CloseOnDrop(Direct3D11CaptureFrame);
-
-impl CloseOnDrop {
-    fn texture(&self) -> Result<ID3D11Texture2D> {
-        let access: IDirect3DDxgiInterfaceAccess = self.0.Surface()?.cast()?;
-        // SAFETY: a captured surface is always backed by a D3D11 texture.
-        Ok(unsafe { access.GetInterface()? })
-    }
-}
-
-fn texture_size(texture: &ID3D11Texture2D) -> (i32, i32) {
-    let mut about = D3D11_TEXTURE2D_DESC::default();
-    // SAFETY: the output pointer is valid.
-    unsafe { texture.GetDesc(&mut about) };
-    (about.Width as i32, about.Height as i32)
-}
 
 impl Drop for CloseOnDrop {
     fn drop(&mut self) {
