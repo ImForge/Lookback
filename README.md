@@ -14,7 +14,6 @@ You need [Rust](https://rustup.rs) on Windows, including the Visual Studio C++ B
 # Start Lookback and open its window
 cargo run --release -p lookback
 
-
 # See which windows can be captured
 cargo run -p lookback -- windows
 
@@ -56,6 +55,10 @@ All clips together may use 5 GB by default. When a clip does not fit, Lookback r
 
 `lookback clips` lists your clips and the space they use. Each clip has a small `.json` file next to it with its details. Keep the two together.
 
+## Cutting clips
+
+Choose "Cut" in the menu below a clip to keep only the best part. The two pictures show the first and last moment that stay. The result is a new clip, and the first one stays as it is. Nothing is compressed again, so this takes a moment and loses no quality.
+
 ## Limits
 
 A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture. Lookback warns you when a game stays black.
@@ -77,7 +80,7 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | `crates/audio` | Records PC sound and the microphone as one steady stream |
 | `crates/encode` | Compresses frames to H.264 with the graphics card, or in software without one, and sound to AAC |
 | `crates/buffer` | Keeps the last seconds of compressed video and sound in memory |
-| `crates/mux` | Writes compressed video and sound into an MP4 file |
+| `crates/mux` | Writes compressed video and sound into an MP4 file, and cuts such files |
 | `crates/recorder` | Joins the parts above and saves clips |
 | `crates/storage` | Applies the storage limit and keeps track of saved clips |
 | `crates/config` | Reads and writes the settings file |

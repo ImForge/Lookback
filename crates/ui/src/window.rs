@@ -201,6 +201,8 @@ pub(crate) mod tests {
 
     use eframe::egui::{Key, Modifiers, Role};
     use egui_kittest::{Harness, kittest::Queryable};
+    use lookback_buffer::Packet;
+    use lookback_mux::{Movie, Video, write_mp4};
     use lookback_storage::{Details, Library, Rules};
     use tempfile::TempDir;
 
@@ -265,6 +267,9 @@ pub(crate) mod tests {
         }
         fn thumbnailer(&self) -> fn(&Path) -> Option<Picture> {
             |_| None
+        }
+        fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture> {
+            |_, _| None
         }
         fn games_file(&self) -> PathBuf {
             "games.toml".into()
@@ -362,6 +367,65 @@ pub(crate) mod tests {
         let clips = fake.folder.path().join("Hades");
         let details = fs::read_to_string(clips.join("victory.json")).unwrap();
         assert!(details.contains("\"favorite\": true"), "{details}");
+    }
+
+    /// Four seconds at ten frames per second.
+    fn write_video(path: &Path) -> Result<(), lookback_mux::Error> {
+        let packets: Vec<Packet> = (0..40)
+            .map(|n| Packet {
+                data: [0, 0, 0, 1, if n % 10 == 0 { 0x65 } else { 0x41 }, n].into(),
+                time: Duration::from_millis(100) * u32::from(n),
+                keyframe: n % 10 == 0,
+            })
+            .collect();
+        let video = Video {
+            packets: &packets,
+            width: 64,
+            height: 48,
+            frame_duration: Duration::from_millis(100),
+            parameter_sets: &[0, 0, 0, 1, 0x67, 100, 0, 42, 0, 0, 0, 1, 0x68, 0xee],
+        };
+        write_mp4(&mut fs::File::create(path)?, video, &[])
+    }
+
+    #[test]
+    fn a_clip_can_be_cut() {
+        let (mut window, fake) = window(false);
+        let boss = fake.folder.path().join("Hades").join("boss.mp4");
+        write_video(&boss).unwrap();
+        let before = fs::read(&boss).unwrap();
+        click(&mut window, "More for boss");
+        click(&mut window, "Cut");
+        window.get_by_label("The new clip will be 0:04.0 long");
+        window.get_by_role_and_label(Role::Slider, "Start").focus();
+        window.run_steps(2);
+        window.key_press(Key::ArrowRight);
+        window.run_steps(4);
+        window.get_by_label("The new clip will be 0:03.0 long");
+        click(&mut window, "Save as a new clip");
+        let new = boss.with_file_name("boss cut.mp4");
+        for _ in 0..100 {
+            window.run_steps(1);
+            if window.query_by_label("boss cut").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        window.get_by_label("boss cut");
+
+        let movie = Movie::read(&fs::read(new).unwrap()).unwrap();
+        assert_eq!(movie.video.len(), 30);
+        assert_eq!(movie.video[0].data[5], 10);
+        assert!(fs::read(boss).unwrap() == before, "the first clip stays");
+    }
+
+    #[test]
+    fn a_damaged_clip_is_not_cut() {
+        let (mut window, _) = window(false);
+        click(&mut window, "More for boss");
+        click(&mut window, "Cut");
+        assert!(window.query_by_label("Save as a new clip").is_none());
+        window.get_by_label_contains("click to hide");
     }
 
     #[test]

@@ -9,6 +9,8 @@ mod cli;
 #[cfg(windows)]
 mod files;
 #[cfg(windows)]
+mod frame;
+#[cfg(windows)]
 mod hotkeys;
 #[cfg(windows)]
 mod library;

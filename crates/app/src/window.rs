@@ -10,6 +10,7 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 use anyhow::bail;
@@ -29,7 +30,7 @@ use windows::{
     core::{HSTRING, PCWSTR},
 };
 
-use crate::{cli, files::Files, library, thumbnail, tray};
+use crate::{cli, files::Files, frame, library, thumbnail, tray};
 
 /// Opens the window, or brings it to the front.
 pub fn open(files: &Files) -> anyhow::Result<()> {
@@ -138,6 +139,10 @@ impl System for Outside {
 
     fn thumbnailer(&self) -> fn(&Path) -> Option<Picture> {
         thumbnail::make
+    }
+
+    fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture> {
+        frame::make
     }
 
     fn games_file(&self) -> PathBuf {

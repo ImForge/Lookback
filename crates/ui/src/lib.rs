@@ -5,12 +5,16 @@
 //! tested on other systems.
 
 mod clips;
+mod cut;
 mod keys;
 mod settings;
 mod theme;
 mod window;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use eframe::egui::{IconData, Vec2, ViewportBuilder};
 use lookback_config::Config;
@@ -41,6 +45,8 @@ pub trait System {
     /// Makes a small picture of a video. This is slow, so the window calls it
     /// from a thread of its own.
     fn thumbnailer(&self) -> fn(&Path) -> Option<Picture>;
+    /// Makes a picture of one moment in a video. This is slow too.
+    fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture>;
     /// The person's own list of games, and the folder with logs.
     fn games_file(&self) -> PathBuf;
     fn logs_folder(&self) -> PathBuf;

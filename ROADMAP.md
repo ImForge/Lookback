@@ -6,18 +6,20 @@
 - Test with many real games, and for hours at a time
 - A first release to download
 
-## After 1.0
+## Next
 
 In this order, unless someone needs a later one badly:
 
-- Cut the start and end off a clip without losing quality
-- Shrink a clip to a size that chat apps accept
+- Voice chat on a sound track of its own
+- Record a whole monitor
 - Keep recording for a few seconds after the hotkey, for moments that are not over yet
 - Settings per game
-- Voice chat on a sound track of its own
+- Shrink a clip to a size that chat apps accept
 - Record a whole session, with a start and a stop
-- Record a whole monitor
+- Mute the microphone with a hotkey, and set its volume
 - HDR
+- Updates from inside Lookback, and a version that keeps its settings next to it
+- Control from other programs, such as Stream Deck
 
 ## Not planned
 

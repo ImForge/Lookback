@@ -4,10 +4,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use lookback_buffer::Packet;
 use lookback_config::Config;
+use lookback_mux::{Video, write_mp4};
 use lookback_storage::{Details, Library, Rules};
 use lookback_ui::{Picture, Status, System, Window, show};
 
@@ -64,12 +66,46 @@ impl System for Example {
             })
         }
     }
+    fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture> {
+        // Brighter towards the end.
+        |_, time| {
+            let light = (time.as_secs_f32() * 8.0) as u8;
+            Some(Picture {
+                width: 320,
+                height: 180,
+                rgba: [light, light / 2 + 40, 90, 255].repeat(320 * 180),
+            })
+        }
+    }
     fn games_file(&self) -> PathBuf {
         self.0.join("games.toml")
     }
     fn logs_folder(&self) -> PathBuf {
         self.0.join("logs")
     }
+}
+
+/// The right shape for Lookback, but without a real picture inside.
+fn write_video(path: &Path, seconds: u32) -> Result<(), lookback_mux::Error> {
+    let packets: Vec<Packet> = (0..seconds * 10)
+        .map(|n| {
+            let mut data = vec![7; 40_000];
+            data[..5].copy_from_slice(&[0, 0, 0, 1, if n % 10 == 0 { 0x65 } else { 0x41 }]);
+            Packet {
+                data: data.into(),
+                time: Duration::from_millis(100) * n,
+                keyframe: n % 10 == 0,
+            }
+        })
+        .collect();
+    let video = Video {
+        packets: &packets,
+        width: 1920,
+        height: 1080,
+        frame_duration: Duration::from_millis(100),
+        parameter_sets: &[0, 0, 0, 1, 0x67, 100, 0, 42, 0, 0, 0, 1, 0x68, 0xee],
+    };
+    write_mp4(&mut fs::File::create(path)?, video, &[])
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -99,7 +135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 length_seconds: 15.0 * (i + 1) as f32,
                 favorite: i % 3 == 0,
             };
-            library.save(name, details, 0, |path| fs::write(path, vec![0; 4_000_000]))?;
+            let seconds = 15 * (i as u32 + 1);
+            library.save(name, details, 0, |path| write_video(path, seconds))?;
         }
     }
     let icon = Picture {

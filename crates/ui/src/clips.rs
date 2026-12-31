@@ -18,6 +18,7 @@ use lookback_storage::{Clip, size_text};
 
 use crate::{
     Picture, System,
+    cut::Cut,
     settings::Settings,
     theme::{self, AMBER, CARD, FAINT, LINE},
 };
@@ -39,6 +40,7 @@ pub struct Clips {
     only_favorites: bool,
     pictures: Pictures,
     renaming: Option<Renaming>,
+    cut: Option<Cut>,
 }
 
 struct Renaming {
@@ -53,6 +55,7 @@ enum Action {
     ShowInFolder,
     Favorite(bool),
     AskForName,
+    Cut,
     Delete,
 }
 
@@ -66,6 +69,7 @@ impl Clips {
             only_favorites: false,
             pictures: Pictures::new(thumbnailer),
             renaming: None,
+            cut: None,
         }
     }
 
@@ -151,6 +155,13 @@ impl Clips {
         if let Some((i, action)) = action {
             result = result.and(self.act(i, action, system, config));
         }
+        if let Some(cut) = &mut self.cut
+            && let Some(done) = cut.show(ui.ctx(), system, config)
+        {
+            self.cut = None;
+            self.load(system, config);
+            result = result.and(done);
+        }
         result.and(self.ask_for_name(ui.ctx(), system, config))
     }
 
@@ -221,6 +232,10 @@ impl Clips {
                     name: name(clip),
                     just_opened: true,
                 });
+                Ok(())
+            }
+            Action::Cut => {
+                self.cut = Some(Cut::new(clip, system.frame_maker())?);
                 Ok(())
             }
             Action::Delete => {
@@ -405,6 +420,10 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
             }
         }
         let more = ui.menu_button("...", |ui| {
+            if clip.details.is_some() && ui.button("Cut").clicked() {
+                action = Some(Action::Cut);
+                ui.close();
+            }
             for (text, choice) in [
                 ("Rename", Action::AskForName),
                 ("Show in folder", Action::ShowInFolder),
@@ -456,7 +475,7 @@ fn is_favorite(clip: &Clip) -> bool {
     clip.details.as_ref().is_some_and(|d| d.favorite)
 }
 
-fn name(clip: &Clip) -> String {
+pub fn name(clip: &Clip) -> String {
     let name = clip.path.file_stem().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }

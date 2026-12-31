@@ -160,6 +160,6 @@ fn to_samples<'a>(
 }
 
 /// Rounded to the nearest step.
-fn to_ticks(time: Duration, timescale: u32) -> u64 {
+pub fn to_ticks(time: Duration, timescale: u32) -> u64 {
     ((time.as_nanos() * u128::from(timescale) + 500_000_000) / 1_000_000_000) as u64
 }

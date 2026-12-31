@@ -1,6 +1,6 @@
 [package]
 name = "lookback-mux"
-description = "Writes H.264 packets into an MP4 file"
+description = "Writes H.264 packets into MP4 files, and reads them back"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

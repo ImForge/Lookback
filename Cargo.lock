@@ -2285,7 +2285,9 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "global-hotkey",
+ "lookback-buffer",
  "lookback-config",
+ "lookback-mux",
  "lookback-storage",
  "tempfile",
 ]

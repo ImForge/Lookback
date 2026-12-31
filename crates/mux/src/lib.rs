@@ -1,4 +1,4 @@
-//! Writes H.264 video and AAC sound into an MP4 file.
+//! Writes H.264 video and AAC sound into an MP4 file, and reads it back.
 //!
 //! An MP4 is a tree of "boxes". Each box is a 4 byte size, a 4 letter name
 //! and its content, which can be more boxes. A clip has three at the top:
@@ -15,11 +15,14 @@
 
 mod boxes;
 mod h264;
+mod read;
 mod track;
 
 use std::{io::Write, time::Duration};
 
 use lookback_buffer::Packet;
+
+pub use read::{Movie, Starts};
 
 use h264::ParameterSets;
 use track::Track;
@@ -37,6 +40,9 @@ pub enum Error {
 
     #[error("clips over 4 GB are not supported")]
     TooLarge,
+
+    #[error("this video was not made by Lookback, or it is damaged")]
+    Unknown,
 
     #[error("could not write the clip: {0}")]
     Io(#[from] std::io::Error),
