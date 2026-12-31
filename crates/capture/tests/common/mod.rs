@@ -7,7 +7,10 @@ use windows::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM},
         Graphics::Gdi::CreateSolidBrush,
         System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::*,
+        UI::{
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+            WindowsAndMessaging::*,
+        },
     },
     core::{HSTRING, w},
 };
@@ -29,6 +32,8 @@ pub fn open_test_window(title: &'static str) {
         // SAFETY: standard window setup. All strings are static, and the class
         // and brush live as long as the program.
         unsafe {
+            // Without this, Windows enlarges the window on scaled displays.
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).unwrap();
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: GetModuleHandleW(None).unwrap().into(),
