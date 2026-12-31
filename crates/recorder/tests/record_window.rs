@@ -148,7 +148,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         voice_chat: false,
         microphone: false,
     };
-    let recorder = Recorder::start(&Target::Window(window), settings).unwrap();
+    let recorder = Recorder::start(&Target::Window(window.clone()), settings).unwrap();
 
     // Players of windowed games resize the window, so do that halfway.
     thread::sleep(Duration::from_secs(2));
