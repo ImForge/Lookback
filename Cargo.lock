@@ -363,6 +363,7 @@ dependencies = [
  "lookback-mux",
  "thiserror",
  "tracing",
+ "tracing-subscriber",
  "windows",
 ]
 

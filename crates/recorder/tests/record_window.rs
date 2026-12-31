@@ -113,6 +113,9 @@ fn to_video_colour([r, g, b]: [u8; 3]) -> [f32; 3] {
 
 #[test]
 fn saved_clip_plays_and_holds_the_last_seconds() {
+    // Shown when the test fails, for example to see which encoders were tried.
+    tracing_subscriber::fmt().with_test_writer().init();
+
     open_test_window("Lookback recorder test");
     let window = find_window("Lookback recorder test").unwrap();
     let settings = Settings {
