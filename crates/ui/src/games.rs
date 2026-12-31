@@ -7,7 +7,7 @@ use lookback_config::Config;
 
 use crate::{
     Program, System,
-    theme::{self, card, note},
+    theme::{self, card, line, note},
 };
 
 /// Looking for programs takes a moment, so this is not done for every picture.
@@ -36,23 +36,27 @@ impl Games {
         }
         card(ui, "What to record", |ui| {
             let screen = &mut config.capture.screen;
-            ui.radio_value(screen, 0, "Games, from when they open until they close");
-            for (number, name) in (1..).zip(&self.screens) {
-                ui.radio_value(screen, number, format!("All of {name}, all the time"));
-            }
-            if *screen as usize > self.screens.len() {
-                let name = format!("Screen {screen}, which is not connected now");
-                ui.radio_value(screen, *screen, name);
-            }
-            note(
-                ui,
-                if *screen == 0 {
-                    "A game is recorded by itself, even when other windows cover it."
-                } else {
-                    "Clips show everything on that screen, such as messages and other programs. \
-                     As always, nothing is written to the disk until you save a clip."
-                },
+            let games = (
+                0,
+                "Games, from when they open until they close".to_owned(),
+                "A game is recorded by itself, even when other windows cover it.",
             );
+            let screens = (1..).zip(&self.screens).map(|(number, name)| {
+                let about = "Everything on it, such as messages and other programs.";
+                (number, format!("All of {name}, all the time"), about)
+            });
+            let gone = (*screen as usize > self.screens.len()).then(|| {
+                let name = format!("Screen {screen}, which is not connected now");
+                (*screen, name, "")
+            });
+            for (number, name, about) in std::iter::once(games).chain(screens).chain(gone) {
+                if number > 0 {
+                    line(ui);
+                }
+                if theme::choice(ui, *screen == number, &name, about) {
+                    *screen = number;
+                }
+            }
         });
 
         let mut result = Ok(());
@@ -89,6 +93,7 @@ impl Games {
                 ui.label("No other programs are open now.");
             } else {
                 for program in &self.programs {
+                    line(ui);
                     ui.horizontal(|ui| {
                         let add = ui.button("Add");
                         let label = format!("Add {}", program.exe);
@@ -101,7 +106,7 @@ impl Games {
                     });
                 }
             }
-            ui.add_space(4.0);
+            line(ui);
             if ui.button("Open my list of games").clicked() {
                 result = system.open(&system.games_file());
             }

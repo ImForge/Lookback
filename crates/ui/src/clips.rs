@@ -9,8 +9,8 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, Align2, Color32, ColorImage, ComboBox, Context, CornerRadius, FontId, Id, Image, Label,
-    Layout, Modal, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke,
+    Align, Align2, Button, Color32, ColorImage, ComboBox, Context, CornerRadius, FontId, Id, Image,
+    Label, Layout, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke,
     StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
 };
 use lookback_config::Config;
@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Cards are at least this wide.
-const CARD_WIDTH: f32 = 220.0;
+const CARD_WIDTH: f32 = 230.0;
 const GAP: f32 = 14.0;
 /// The room for text below a picture.
 const TEXT_HEIGHT: f32 = 60.0;
@@ -104,19 +104,29 @@ impl Clips {
         let config = settings.in_use();
         self.pictures.receive(ui.ctx());
 
+        let mut result = Ok(());
         ui.horizontal(|ui| {
             ui.heading("Clips");
-            theme::note(ui, &format!("{} clips", self.clips.len()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(14.0);
+                if ui.button("Open folder").clicked() {
+                    result = system
+                        .library(config)
+                        .and_then(|library| system.open(library.folder()));
+                }
+            });
         });
         if let Some(error) = &self.error {
             ui.colored_label(theme::RED, error);
         }
         if self.clips.is_empty() {
             welcome(ui, config);
-            return Ok(());
+            return result;
         }
-        let mut result = self.filters(ui, system, config);
+        keys_to_save(ui, config);
         ui.add_space(6.0);
+        self.filters(ui);
+        ui.add_space(8.0);
 
         let shown: Vec<usize> = (0..self.clips.len())
             .filter(|&i| self.matches(&self.clips[i]))
@@ -169,14 +179,14 @@ impl Clips {
         result.and(self.ask_for_name(ui.ctx(), system, config))
     }
 
-    fn filters(&mut self, ui: &mut Ui, system: &dyn System, config: &Config) -> Result<(), String> {
-        let mut result = Ok(());
+    fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let label = ui.label("Search");
             let search = TextEdit::singleline(&mut self.search)
-                .hint_text("Name or game")
-                .desired_width(180.0);
-            ui.add(search).labelled_by(label.id);
+                .hint_text("Search for a name or game")
+                .margin(vec2(12.0, 7.0))
+                .desired_width(220.0);
+            ui.add(search)
+                .widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Search"));
 
             let mut games: Vec<String> = self.clips.iter().map(game).collect();
             games.sort();
@@ -192,14 +202,16 @@ impl Clips {
                 });
             list.response
                 .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Game"));
-            ui.checkbox(&mut self.only_favorites, "Favorites");
-            if ui.button("Open folder").clicked() {
-                result = system
-                    .library(config)
-                    .and_then(|library| system.open(library.folder()));
+            let favorites = Button::new("Favorites").selected(self.only_favorites);
+            if ui.add(favorites).clicked() {
+                self.only_favorites = !self.only_favorites;
             }
+            let count = match self.clips.len() {
+                1 => "1 clip".to_owned(),
+                count => format!("{count} clips"),
+            };
+            theme::note(ui, &count);
         });
-        result
     }
 
     fn matches(&self, clip: &Clip) -> bool {
@@ -265,9 +277,9 @@ impl Clips {
         };
         let mut save = false;
         let mut cancel = false;
-        let modal = Modal::new(Id::unique("rename")).show(context, |ui| {
+        let modal = theme::modal("rename").show(context, |ui| {
             ui.set_width(340.0);
-            let label = ui.label(RichText::new("New name").strong().size(16.0));
+            let label = ui.label(theme::title("New name", 18.0));
             let edit = TextEdit::singleline(&mut renaming.name).desired_width(f32::INFINITY);
             let edit = ui.add(edit).labelled_by(label.id);
             if renaming.just_opened {
@@ -301,21 +313,46 @@ impl Clips {
     }
 }
 
+/// Reminds of the keys, for people who do not remember them.
+fn keys_to_save(ui: &mut Ui, config: &Config) {
+    ui.horizontal_wrapped(|ui| {
+        for length in &config.clip.lengths {
+            theme::keys(ui, &length.hotkey, Sense::hover(), false);
+            ui.label(RichText::new(format!("saves the last {} s", length.seconds)).color(FAINT));
+            ui.add_space(12.0);
+        }
+    });
+}
+
 fn welcome(ui: &mut Ui, config: &Config) {
     ui.add_space(12.0);
     theme::card(ui, "Your first clip", |ui| {
-        ui.label("1.  Start a game, in borderless or windowed mode.");
-        ui.label("2.  The icon next to the clock turns red when Lookback records it.");
-        ui.label("3.  When something great happens, press these keys:");
-        ui.add_space(4.0);
+        let step = |ui: &mut Ui, number: usize, text: &str| {
+            ui.horizontal(|ui| {
+                let (area, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                let painter = ui.painter();
+                painter.circle_filled(area.center(), 14.0, theme::BLUE.gamma_multiply(0.2));
+                let font = FontId::new(14.0, theme::bold());
+                let centre = Align2::CENTER_CENTER;
+                painter.text(area.center(), centre, number, font, theme::BLUE);
+                ui.label(text);
+            });
+        };
+        step(ui, 1, "Start a game.");
+        step(
+            ui,
+            2,
+            "The icon next to the clock turns red when it is recorded.",
+        );
+        step(ui, 3, "When something great happens, press these keys:");
         for length in &config.clip.lengths {
             ui.horizontal(|ui| {
-                ui.add_space(22.0);
-                ui.label(RichText::new(&length.hotkey).strong().color(AMBER));
+                ui.add_space(36.0);
+                theme::keys(ui, &length.hotkey, Sense::hover(), false);
                 ui.label(format!("saves the last {} seconds", length.seconds));
             });
         }
-        ui.add_space(4.0);
+        theme::line(ui);
         theme::note(
             ui,
             "Is a game not recognised? Add it on the page \"Games and screens\".",
@@ -412,7 +449,7 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
         let text = ui.available_width() - MORE.x - gap - star;
         ui.allocate_ui(vec2(text, 24.0), |ui| {
             ui.set_width(text);
-            ui.add(Label::new(RichText::new(&name).strong()).truncate())
+            ui.add(Label::new(theme::title(&name, 14.5)).truncate())
                 .on_hover_text(&name);
         });
         if clip.details.is_some() {

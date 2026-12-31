@@ -93,9 +93,11 @@ impl Updates {
         if !matches!(self, Self::Asking(_)) && ui.button("Look for a newer version").clicked() {
             self.ask(system);
         }
-        ui.checkbox(automatic, "Look whenever this window opens");
-        note(
+        theme::line(ui);
+        theme::switch(
             ui,
+            automatic,
+            "Look whenever this window opens",
             "This asks GitHub, where Lookback is made. Lookback uses the internet for nothing \
              else.",
         );

@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    Align2, Area, Button, CollapsingHeader, ComboBox, DragValue, Frame, Id, Order, RichText, Role,
-    Slider, SliderClamping, TextEdit, Ui, WidgetInfo,
+    Align, Align2, Area, Button, CollapsingHeader, ComboBox, DragValue, Frame, Id, Layout, Order,
+    Role, Sense, Slider, SliderClamping, TextEdit, Ui, WidgetInfo,
 };
 use lookback_config::{Audio, Capture, Config, Length, Profile};
 
@@ -12,7 +12,7 @@ use crate::{
     System,
     games::Games,
     keys::{self, Pressed},
-    theme::{self, AMBER, GREEN, RED, card, note},
+    theme::{self, AMBER, GREEN, RED, card, line, note, row},
     updates::Updates,
     window::Page,
 };
@@ -251,27 +251,12 @@ impl Settings {
 
     fn shortcuts(&mut self, ui: &mut Ui) {
         card(ui, "Save a clip", |ui| {
-            note(
-                ui,
-                "Each length has its own keys. They work while you play. To change them, click \
-                 the keys and press new ones.",
-            );
             let lengths = &mut self.config.clip.lengths;
             edit_lengths(ui, &mut self.choosing_keys, None, lengths);
-            note(
-                ui,
-                "Letters, numbers and arrows need Ctrl or Alt, because a hotkey stops working in \
-                 every other program.",
-            );
-        });
-        card(ui, "Moments that are not over yet", |ui| {
-            let after = &mut self.config.clip.seconds_after;
-            ui.horizontal(|ui| {
-                ui.label("After you press the keys, keep recording for");
-                ui.add(DragValue::new(after).range(0..=60).suffix(" seconds"));
-            });
-            let text = match *after {
-                0 => "Clips end at the moment you press the keys.".to_owned(),
+            line(ui);
+            let after = self.config.clip.seconds_after;
+            let about = match after {
+                0 => "Now clips end at the moment you press the keys.".to_owned(),
                 after => {
                     let longest = self.config.longest_clip();
                     let after = after.min(longest.saturating_sub(1));
@@ -282,52 +267,48 @@ impl Settings {
                     )
                 }
             };
-            note(ui, &text);
+            row(ui, "Keep recording after the keys", &about, |ui, label| {
+                let after = &mut self.config.clip.seconds_after;
+                ui.add(DragValue::new(after).range(0..=60).suffix(" seconds"))
+                    .labelled_by(label);
+            });
         });
+        note(
+            ui,
+            "To change keys, click them and press new ones. Letters, numbers and arrows need Ctrl \
+             or Alt, because these keys stop working in every other program.",
+        );
+        ui.add_space(8.0);
         card(ui, "Record everything", |ui| {
             let gb_per_hour = f64::from(self.config.capture.bitrate_mbps) * 0.45;
             let session = &mut self.config.session;
-            ui.horizontal(|ui| {
-                ui.label("Start and stop with");
-                optional_keys(
-                    ui,
-                    &mut self.choosing_keys,
-                    KeysFor::Session,
-                    &mut session.hotkey,
-                );
-            });
-            ui.checkbox(
-                &mut session.automatic,
-                "Record every game like this, from start to end",
-            );
-            note(
+            let choosing = &mut self.choosing_keys;
+            row(
                 ui,
-                &format!(
-                    "A session goes to the disk while you play, about {gb_per_hour:.0} GB for an \
-                     hour with your quality. It stops when the space for clips is full. You can \
-                     still save clips meanwhile. The menu of the icon next to the clock can start \
-                     it too."
-                ),
+                "Start and stop",
+                "Goes to the disk while you play. You can still save clips meanwhile.",
+                |ui, _| optional_keys(ui, choosing, KeysFor::Session, &mut session.hotkey),
             );
+            line(ui);
+            let about = format!(
+                "From start to end, about {gb_per_hour:.0} GB for an hour with your quality. It \
+                 stops when the space for clips is full."
+            );
+            let name = "Record every game like this";
+            theme::switch(ui, &mut session.automatic, name, &about);
         });
         card(ui, "Microphone", |ui| {
             let audio = &mut self.config.audio;
-            let choosing = &mut self.choosing_keys;
-            ui.horizontal(|ui| {
-                ui.label("Turn it off and on with");
-                optional_keys(
-                    ui,
-                    choosing,
-                    KeysFor::Microphone,
-                    &mut audio.microphone_hotkey,
-                );
-            });
-            let text = if audio.microphone {
-                "This is only about your clips. Your friends in voice chat still hear you."
+            let about = if audio.microphone {
+                "Only in your clips. Your friends in voice chat still hear you."
             } else {
                 "The microphone is not recorded now. You can change that on the Sound page."
             };
-            note(ui, text);
+            let choosing = &mut self.choosing_keys;
+            row(ui, "Turn it off and on", about, |ui, _| {
+                let keys = &mut audio.microphone_hotkey;
+                optional_keys(ui, choosing, KeysFor::Microphone, keys);
+            });
         });
     }
 
@@ -342,7 +323,7 @@ impl Settings {
             let profiles = &mut self.config.games.profiles;
             let mut remove = None;
             for (i, profile) in profiles.iter_mut().enumerate() {
-                let title = RichText::new(&profile.game).strong();
+                let title = theme::title(&profile.game, 14.5);
                 CollapsingHeader::new(title)
                     .id_salt(("profile", &profile.game))
                     .default_open(true)
@@ -408,29 +389,37 @@ impl Settings {
                 ..
             } = capture;
             edit_quality(ui, max_height, fps, bitrate_mbps);
-            ui.checkbox(&mut capture.cursor, "Show the mouse cursor in clips");
+            line(ui);
+            theme::switch(
+                ui,
+                &mut capture.cursor,
+                "Show the mouse cursor in clips",
+                "",
+            );
         });
         card(ui, "Memory", |ui| self.memory(ui));
     }
 
     fn memory(&mut self, ui: &mut Ui) {
-        note(
-            ui,
-            "While you play, the last moments are kept in memory (RAM). Nothing is written to \
-             the disk until you save a clip.",
-        );
         let needed = self.config.memory_needed_mb();
         let seconds = self.config.longest_clip();
         let capture = &mut self.config.capture;
-        ui.horizontal(|ui| {
-            ui.label("Use at most");
-            ui.add(
-                Slider::new(&mut capture.max_memory_mb, 20..=4000)
-                    .logarithmic(true)
-                    .text("MB")
-                    .clamping(SliderClamping::Never),
-            );
-        });
+        row(
+            ui,
+            "Use at most",
+            "The last moments are kept in memory (RAM). Nothing goes to the disk until you save \
+             a clip.",
+            |ui, label| {
+                ui.add(
+                    Slider::new(&mut capture.max_memory_mb, 20..=4000)
+                        .logarithmic(true)
+                        .suffix(" MB")
+                        .clamping(SliderClamping::Never),
+                )
+                .labelled_by(label);
+            },
+        );
+        line(ui);
         let max = u64::from(capture.max_memory_mb);
         if needed <= max {
             ui.colored_label(
@@ -455,40 +444,54 @@ impl Settings {
 
     fn sound(&mut self, ui: &mut Ui, system: &dyn System) {
         let audio = &mut self.config.audio;
-        card(ui, "What to record", |ui| {
-            ui.checkbox(&mut audio.pc_sound, "Record the PC's sound");
-            note(
+        card(ui, "Microphone", |ui| {
+            theme::switch(
                 ui,
+                &mut audio.microphone,
+                "Record my microphone",
+                "Everyone who gets a clip hears it. It also gets a sound track of its own, for \
+                 video editors.",
+            );
+            if !audio.microphone {
+                if self.trying.take().is_some() {
+                    system.stop_listening();
+                }
+                return;
+            }
+            line(ui);
+            choose_microphone(ui, &mut audio.microphone_name, system);
+            line(ui);
+            row(ui, "Volume in clips", "", |ui, label| {
+                ui.add(
+                    Slider::new(&mut audio.microphone_volume, 0..=400)
+                        .suffix(" %")
+                        .clamping(SliderClamping::Never),
+                )
+                .labelled_by(label);
+            });
+            line(ui);
+            try_microphone(ui, &mut self.trying, audio, system);
+        });
+        if audio.microphone {
+            card(ui, "When to record it", |ui| {
+                choose_when(ui, &mut self.choosing_keys, audio);
+            });
+        }
+        card(ui, "Everything else", |ui| {
+            theme::switch(
+                ui,
+                &mut audio.pc_sound,
+                "Record the PC's sound",
                 "Everything that you hear: the game, and also music or voice chat.",
             );
-            ui.checkbox(&mut audio.microphone, "Record my microphone");
-            note(
+            line(ui);
+            theme::switch(
                 ui,
-                "Everyone who gets a clip hears it. It also gets a sound track of its own, so you can \
-                 mute it later in a video editor.",
-            );
-            if audio.microphone {
-                choose_microphone(ui, &mut audio.microphone_name, system);
-                ui.horizontal(|ui| {
-                    let label = ui.label("Microphone volume");
-                    ui.add(
-                        Slider::new(&mut audio.microphone_volume, 0..=400)
-                            .suffix(" %")
-                            .clamping(SliderClamping::Never),
-                    )
-                    .labelled_by(label.id);
-                });
-                try_microphone(ui, &mut self.trying, audio, system);
-                choose_when(ui, &mut self.choosing_keys, audio);
-            } else if self.trying.take().is_some() {
-                system.stop_listening();
-            }
-            ui.checkbox(&mut audio.voice_chat, "Keep voice chat apart");
-            note(
-                ui,
-                "Adds two sound tracks: one with only voice chat, and one with everything else. \
-                 In a video editor you can then use the game without your friends, or the other \
-                 way around. Works with Discord, TeamSpeak, Mumble and others.",
+                &mut audio.voice_chat,
+                "Keep voice chat apart",
+                "Adds two sound tracks: only voice chat, and everything else. In a video editor \
+                 you can then use the game without your friends. Works with Discord, TeamSpeak, \
+                 Mumble and others.",
             );
         });
     }
@@ -498,32 +501,28 @@ impl Settings {
             ui.label(theme::space_text(&self.config, used_bytes));
             theme::space_bar(ui, &self.config, used_bytes);
             ui.add_space(4.0);
+            line(ui);
             let storage = &mut self.config.storage;
-            ui.horizontal(|ui| {
-                ui.label("Clips may use up to");
+            row(ui, "Clips may use up to", "", |ui, label| {
                 ui.add(
                     DragValue::new(&mut storage.max_storage_gb)
                         .range(0.1..=100_000.0)
                         .speed(0.1)
                         .max_decimals(1)
                         .suffix(" GB"),
-                );
+                )
+                .labelled_by(label);
             });
-            ui.add_space(4.0);
-            ui.checkbox(
-                &mut storage.overwrite_oldest,
-                "Delete my oldest clips when storage is full",
-            );
-            note(
-                ui,
-                if storage.overwrite_oldest {
-                    "Favorites, and videos that Lookback did not make, are never deleted. \
-                     Deleted clips do not go to the Recycle Bin."
-                } else {
-                    "Off: when storage is full, new clips are not saved and Lookback tells you. \
-                     Nothing is ever deleted."
-                },
-            );
+            line(ui);
+            let about = if storage.overwrite_oldest {
+                "Favorites, and videos that Lookback did not make, are never deleted. Deleted \
+                 clips do not go to the Recycle Bin."
+            } else {
+                "Off: when storage is full, new clips are not saved and Lookback tells you. \
+                 Nothing is ever deleted."
+            };
+            let name = "Delete my oldest clips when storage is full";
+            theme::switch(ui, &mut storage.overwrite_oldest, name, about);
         });
         let storage = &mut self.config.storage;
         card(ui, "Folder", |ui| {
@@ -565,23 +564,27 @@ impl Settings {
                 );
                 return;
             }
-            ui.checkbox(
+            theme::switch(
+                ui,
                 &mut self.config.general.start_with_windows,
                 "Start Lookback when I sign in to Windows",
-            );
-            note(
-                ui,
                 "It then waits quietly next to the clock. This window stays closed.",
             );
         });
         card(ui, "When a clip is saved", |ui| {
             let notifications = &mut self.config.notifications;
-            ui.checkbox(&mut notifications.show, "Show a Windows notification");
-            ui.checkbox(&mut notifications.sound, "Play a short sound");
-            note(
+            theme::switch(
                 ui,
-                "You also get these when a clip could not be saved. Windows may hide \
-                 notifications while you play in full screen.",
+                &mut notifications.show,
+                "Show a Windows notification",
+                "Windows may hide notifications while you play in full screen.",
+            );
+            line(ui);
+            theme::switch(
+                ui,
+                &mut notifications.sound,
+                "Play a short sound",
+                "Another sound tells you when a clip could not be saved.",
             );
         });
         card(ui, "New versions", |ui| {
@@ -589,13 +592,16 @@ impl Settings {
             result = updates.show(ui, automatic, system);
         });
         card(ui, "Help", |ui| {
-            note(
+            row(
                 ui,
-                "If something goes wrong, the logs explain what happened. They stay on this PC.",
+                "Logs",
+                "If something goes wrong, they explain what happened. They stay on this PC.",
+                |ui, _| {
+                    if ui.button("Open log folder").clicked() {
+                        result = system.open(&system.logs_folder());
+                    }
+                },
             );
-            if ui.button("Open log folder").clicked() {
-                result = system.open(&system.logs_folder());
-            }
         });
         result
     }
@@ -603,8 +609,7 @@ impl Settings {
 
 fn choose_microphone(ui: &mut Ui, name: &mut String, system: &dyn System) {
     const DEFAULT: &str = "The one that Windows uses";
-    ui.horizontal(|ui| {
-        let label = ui.label("Microphone");
+    row(ui, "Microphone", "", |ui, label| {
         let chosen = if name.is_empty() {
             DEFAULT.to_owned()
         } else {
@@ -621,22 +626,25 @@ fn choose_microphone(ui: &mut Ui, name: &mut String, system: &dyn System) {
                 }
             })
             .response
-            .labelled_by(label.id);
+            .labelled_by(label);
     });
 }
 
 /// Whether the microphone is always recorded, or only with a key.
 fn choose_when(ui: &mut Ui, choosing: &mut Option<KeysFor>, audio: &mut Audio) {
-    ui.add_space(4.0);
-    ui.radio_value(&mut audio.push_to_talk, false, "Record it all the time");
-    ui.radio_value(
-        &mut audio.push_to_talk,
-        true,
-        "Record it only while I hold my talk key",
-    );
-    if !audio.push_to_talk {
+    let hold = &mut audio.push_to_talk;
+    if theme::choice(ui, !*hold, "Record it all the time", "") {
+        *hold = false;
+    }
+    line(ui);
+    let about = "Your voice is in the clip exactly when you talk in the game.";
+    if theme::choice(ui, *hold, "Record it only while I hold my talk key", about) {
+        *hold = true;
+    }
+    if !*hold {
         return;
     }
+    line(ui);
     let mut remove = None;
     ui.horizontal_wrapped(|ui| {
         ui.label("My talk keys");
@@ -718,12 +726,14 @@ fn edit_lengths(
                     .range(1..=600)
                     .suffix(" seconds"),
             );
-            ui.label("with");
-            keys_button(ui, choosing, KeysFor::Length(profile, i), &length.hotkey);
-            if removable && ui.button("Remove").clicked() {
-                remove = Some(i);
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if removable && ui.button("Remove").clicked() {
+                    remove = Some(i);
+                }
+                keys_button(ui, choosing, KeysFor::Length(profile, i), &length.hotkey);
+            });
         });
+        line(ui);
     }
     if let Some(i) = remove {
         lengths.remove(i);
@@ -735,18 +745,18 @@ fn edit_lengths(
 }
 
 fn edit_quality(ui: &mut Ui, max_height: &mut u32, fps: &mut u32, mbps: &mut u32) {
-    ui.horizontal(|ui| {
-        for (name, preset_height, preset_fps, preset_mbps) in PRESETS {
-            let preset = (preset_height, preset_fps, preset_mbps);
+    ui.columns(PRESETS.len(), |columns| {
+        for (ui, (name, height, preset_fps, preset_mbps)) in columns.iter_mut().zip(PRESETS) {
+            let preset = (height, preset_fps, preset_mbps);
             let chosen = (*max_height, *fps, *mbps) == preset;
-            if ui.add(Button::new(name).selected(chosen)).clicked() {
+            let about = format!("{height}p, {preset_fps} fps, {preset_mbps} Mbps");
+            if theme::tile(ui, chosen, name, &about) {
                 (*max_height, *fps, *mbps) = preset;
             }
         }
     });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let label = ui.label("Largest size");
+    line(ui);
+    row(ui, "Largest size", "", |ui, label| {
         ComboBox::from_id_salt("size")
             .selected_text(size_name(*max_height))
             .show_ui(ui, |ui| {
@@ -755,10 +765,10 @@ fn edit_quality(ui: &mut Ui, max_height: &mut u32, fps: &mut u32, mbps: &mut u32
                 }
             })
             .response
-            .labelled_by(label.id);
+            .labelled_by(label);
     });
-    ui.horizontal(|ui| {
-        let label = ui.label("Frames per second");
+    line(ui);
+    row(ui, "Frames per second", "", |ui, label| {
         ComboBox::from_id_salt("fps")
             .selected_text(fps.to_string())
             .show_ui(ui, |ui| {
@@ -767,33 +777,36 @@ fn edit_quality(ui: &mut Ui, max_height: &mut u32, fps: &mut u32, mbps: &mut u32
                 }
             })
             .response
-            .labelled_by(label.id);
+            .labelled_by(label);
     });
-    ui.horizontal(|ui| {
-        ui.label("Quality");
-        ui.add(
-            Slider::new(mbps, 5..=100)
-                .text("megabits per second")
-                // A higher number typed into the file is kept.
-                .clamping(SliderClamping::Never),
-        );
-    });
+    line(ui);
+    row(
+        ui,
+        "Quality",
+        "More looks better in fast scenes, and takes more space.",
+        |ui, label| {
+            ui.add(
+                Slider::new(mbps, 5..=100)
+                    .suffix(" Mbps")
+                    // A higher number typed into the file is kept.
+                    .clamping(SliderClamping::Never),
+            )
+            .labelled_by(label);
+        },
+    );
 }
 
 /// Shows the keys, and starts to wait for new ones on a click.
 fn keys_button(ui: &mut Ui, choosing: &mut Option<KeysFor>, purpose: KeysFor, keys: &str) {
     let now = *choosing == Some(purpose);
-    let text = match keys {
-        _ if now => "Press the new keys...",
-        "" => "Choose keys",
-        keys => keys,
-    };
-    let hint = "Click, then press the keys you want. Escape cancels.";
-    if ui
-        .add(Button::new(RichText::new(text).strong()).selected(now))
-        .on_hover_text(hint)
-        .clicked()
-    {
+    let clicked = match keys {
+        _ if now => ui.add(Button::new("Press the new keys...").selected(true)),
+        "" => ui.button("Choose keys"),
+        keys => theme::keys(ui, keys, Sense::click(), false),
+    }
+    .on_hover_text("Click, then press the keys you want. Escape cancels.")
+    .clicked();
+    if clicked {
         *choosing = (!now).then_some(purpose);
     }
 }

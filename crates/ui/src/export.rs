@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use eframe::egui::{Button, Context, DragValue, Id, Modal, ProgressBar, RichText};
+use eframe::egui::{Button, Context, DragValue, ProgressBar};
 use lookback_config::Config;
 use lookback_storage::{Clip, Library, size_text};
 
@@ -81,10 +81,10 @@ impl Export {
         }
 
         let mut result = None;
-        let modal = Modal::new(Id::unique("export")).show(context, |ui| {
+        let modal = theme::modal("export").show(context, |ui| {
             ui.set_width(420.0);
             let title = format!("Smaller copy of {}", name(&self.clip));
-            ui.label(RichText::new(title).strong().size(16.0));
+            ui.label(theme::title(title, 18.0));
             if let Some(working) = &self.working {
                 ui.add(ProgressBar::new(working.part).show_percentage());
                 if ui.button("Stop").clicked() {

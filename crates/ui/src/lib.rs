@@ -122,7 +122,7 @@ pub fn show(window: Window, icon: Picture) -> Result<(), String> {
                 height: icon.height as u32,
             })
             .with_inner_size(Vec2::new(960.0, 640.0))
-            .with_min_inner_size(Vec2::new(640.0, 400.0)),
+            .with_min_inner_size(Vec2::new(780.0, 600.0)),
         // Windows may otherwise put the bottom of the window below the edge of
         // the screen.
         centered: true,

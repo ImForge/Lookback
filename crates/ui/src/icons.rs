@@ -3,9 +3,21 @@
 
 use std::f32::consts::TAU;
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
+use eframe::egui::{
+    Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, vec2,
+};
 
-use crate::window::Page;
+use crate::{theme::BLUE, window::Page};
+
+/// The picture of the program: a play sign on a disc.
+pub fn logo(ui: &mut Ui) {
+    let (area, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+    let painter = ui.painter();
+    painter.circle_filled(area.center(), 13.0, BLUE);
+    let sign = [(-3.8, -6.0), (6.4, 0.0), (-3.8, 6.0)];
+    let sign = sign.map(|(x, y)| area.center() + vec2(x, y)).to_vec();
+    painter.add(Shape::convex_polygon(sign, Color32::WHITE, Stroke::NONE));
+}
 
 /// Draws the picture of a page in a square of 18 points.
 pub fn draw(painter: &Painter, page: Page, centre: Pos2, colour: Color32) {

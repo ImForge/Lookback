@@ -14,7 +14,7 @@ use std::{
 };
 
 use eframe::egui::{
-    Color32, ColorImage, Context, CornerRadius, Id, Image, Modal, Rect, RichText, Sense, Slider,
+    Color32, ColorImage, Context, CornerRadius, Image, Rect, RichText, Sense, Slider,
     TextureHandle, TextureOptions, Ui, Vec2, vec2,
 };
 use lookback_config::Config;
@@ -101,13 +101,9 @@ impl Cut {
         self.frames
             .ask([start, (self.end - 0.05).max(start)], context);
         let mut result = None;
-        let modal = Modal::new(Id::unique("cut")).show(context, |ui| {
+        let modal = theme::modal("cut").show(context, |ui| {
             ui.set_width(PICTURE.x * 2.0 + 12.0);
-            ui.label(
-                RichText::new(format!("Cut {}", name(&self.clip)))
-                    .strong()
-                    .size(16.0),
-            );
+            ui.label(theme::title(format!("Cut {}", name(&self.clip)), 18.0));
             ui.add_enabled_ui(self.saving.is_none(), |ui| {
                 self.choose(ui);
                 ui.horizontal(|ui| {

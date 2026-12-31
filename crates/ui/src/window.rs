@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use eframe::{
     App,
     egui::{
-        Align, Button, CentralPanel, Color32, Frame, Key, Label, Layout, Margin, Panel, RichText,
-        Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
+        Align, Align2, Button, CentralPanel, Color32, FontFamily, FontId, Frame, Key, Label,
+        Layout, Margin, Panel, Rect, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
     },
 };
 use lookback_config::Config;
@@ -96,7 +96,7 @@ impl Window {
             .inner_margin(Margin::symmetric(12, 16));
         Panel::left("pages")
             .resizable(false)
-            .exact_size(200.0)
+            .exact_size(216.0)
             .frame(side)
             .show(ui, |ui| self.side(ui));
 
@@ -148,82 +148,144 @@ impl Window {
     }
 
     fn side(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Lookback").strong().size(22.0));
-        ui.add_space(12.0);
-        ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-            for (page, title) in PAGES {
-                let chosen = self.page == page;
-                // The spaces keep room for the icon.
-                let button = Button::selectable(chosen, format!("       {title}"));
-                let button = ui.add(button.min_size(Vec2::new(0.0, 36.0)));
-                button.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, title));
-                let colour = if chosen { Color32::WHITE } else { FAINT };
-                let place = button.rect.left_center() + Vec2::new(20.0, 0.0);
-                icons::draw(ui.painter(), page, place, colour);
-                if button.clicked() {
-                    self.page = page;
-                    self.settings.leave_page(self.system.as_ref());
-                }
-            }
+        ui.horizontal(|ui| {
+            icons::logo(ui);
+            ui.label(theme::title("Lookback", 20.0));
         });
+        ui.add_space(14.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (page, title) in PAGES {
+            // The clips are what the window is for. The rest are settings.
+            if page == Page::Games {
+                ui.add_space(12.0);
+                ui.label(RichText::new("   Settings").small().color(FAINT));
+            }
+            if self.page_button(ui, page, title) {
+                self.go_to(page);
+            }
+        }
 
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             // The first item is at the bottom.
             let config = self.settings.in_use();
             theme::note(ui, &theme::space_text(config, self.clips.used_bytes()));
+            ui.add_space(3.0);
             theme::space_bar(ui, config, self.clips.used_bytes());
-            ui.add_space(8.0);
-            let microphone = config.audio.microphone;
-            match &self.status {
-                Status::Recording(_) | Status::Waiting => {
-                    let text = if microphone {
-                        "Your microphone is recorded"
-                    } else {
-                        "Your microphone is off"
-                    };
-                    let text = RichText::new(text).small().color(FAINT);
-                    let link = ui.add(Button::new(text).frame(false));
-                    if link.on_hover_text("Change this").clicked() {
-                        self.page = Page::Sound;
-                        self.settings.leave_page(self.system.as_ref());
-                    }
-                }
-                Status::NotRunning => {}
-            }
-            match &self.status {
-                Status::Recording(game) => {
-                    theme::note(ui, game);
-                    state(ui, "Recording", RED);
-                }
-                Status::Waiting => {
-                    theme::note(ui, "Waiting for a game");
-                    state(ui, "Ready", GREEN);
-                }
-                Status::NotRunning => {
-                    if ui.add(theme::main_button("Start Lookback")).clicked() {
-                        self.problem = self.system.start().err();
-                        self.looked = None;
-                    }
-                    ui.label(RichText::new("Nothing is recorded").small().color(FAINT));
-                    state(ui, "Not running", AMBER);
-                }
-            }
+            ui.add_space(12.0);
+            let microphone = match (config.audio.microphone, config.audio.push_to_talk) {
+                (false, _) => "Your microphone is off",
+                (true, false) => "Your microphone is recorded",
+                (true, true) => "Records you while you talk",
+            };
+            // From the bottom up, the height has to be known before.
+            let id = ui.scope_id().with("state");
+            let height = ui.data(|data| data.get_temp(id)).unwrap_or(80.0);
+            let size = Vec2::new(ui.available_width(), height);
+            let layout = Layout::top_down(Align::Min);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                let card = Frame::new()
+                    .fill(theme::CARD)
+                    .corner_radius(10)
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.state(ui, microphone);
+                    });
+                let height = card.response.rect.height();
+                ui.data_mut(|data| data.insert_temp(id, height));
+            });
             if let Some(version) = self.updates.newer() {
                 let text = RichText::new(format!("Lookback {version} is out")).color(AMBER);
                 if ui.add(Button::new(text).frame(false)).clicked() {
-                    self.page = Page::General;
+                    self.go_to(Page::General);
                 }
             }
         });
+    }
+
+    fn go_to(&mut self, page: Page) {
+        self.page = page;
+        self.settings.leave_page(self.system.as_ref());
+    }
+
+    fn page_button(&self, ui: &mut Ui, page: Page, title: &str) -> bool {
+        let chosen = self.page == page;
+        let size = Vec2::new(ui.available_width(), 36.0);
+        let (area, button) = ui.allocate_exact_size(size, Sense::click());
+        button.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, title));
+        let painter = ui.painter();
+        if chosen || button.hovered() {
+            let fill = if chosen {
+                theme::CARD
+            } else {
+                theme::BACKGROUND
+            };
+            painter.rect_filled(area, 8.0, fill);
+        }
+        if chosen {
+            let mark = Rect::from_center_size(
+                area.left_center() + Vec2::new(1.5, 0.0),
+                Vec2::new(3.0, 18.0),
+            );
+            painter.rect_filled(mark, 1.5, theme::BLUE);
+        }
+        let (icon, text, font) = if chosen {
+            (theme::BLUE, theme::TEXT, theme::bold())
+        } else {
+            (FAINT, FAINT, FontFamily::Proportional)
+        };
+        icons::draw(
+            painter,
+            page,
+            area.left_center() + Vec2::new(22.0, 0.0),
+            icon,
+        );
+        painter.text(
+            area.left_center() + Vec2::new(42.0, 0.0),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::new(14.5, font),
+            text,
+        );
+        button.clicked()
+    }
+
+    /// What Lookback is doing now.
+    fn state(&mut self, ui: &mut Ui, microphone: &str) {
+        match &self.status {
+            Status::Recording(game) => {
+                state(ui, "Recording", RED);
+                ui.add(Label::new(game).truncate());
+            }
+            Status::Waiting => {
+                state(ui, "Ready", GREEN);
+                theme::note(ui, "Waiting for a game");
+            }
+            Status::NotRunning => {
+                state(ui, "Not running", AMBER);
+                theme::note(ui, "Nothing is recorded");
+                if ui.add(theme::main_button("Start Lookback")).clicked() {
+                    self.problem = self.system.start().err();
+                    self.looked = None;
+                }
+                return;
+            }
+        }
+        let link = Label::new(RichText::new(microphone).small().color(FAINT)).sense(Sense::click());
+        if ui.add(link).on_hover_text("Change this").clicked() {
+            self.go_to(Page::Sound);
+        }
     }
 }
 
 /// A coloured dot and a word.
 fn state(ui: &mut Ui, text: &str, colour: Color32) {
     ui.horizontal(|ui| {
-        let (area, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-        ui.painter().circle_filled(area.center(), 5.0, colour);
-        ui.label(RichText::new(text).color(colour));
+        let (area, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+        let painter = ui.painter();
+        painter.circle_filled(area.center(), 6.0, colour.gamma_multiply(0.3));
+        painter.circle_filled(area.center(), 3.5, colour);
+        ui.label(theme::title(text, 14.5).color(colour));
     });
 }
 
@@ -404,9 +466,19 @@ pub(crate) mod tests {
                 .unwrap();
         }
         let window = Window::new(config, fake.clone());
+        // New fonts are there from the next picture on.
+        let mut has_fonts = false;
+        let show = move |ui: &mut Ui, window: &mut Window| {
+            if has_fonts {
+                window.show(ui);
+            } else {
+                theme::set(ui.ctx());
+                has_fonts = true;
+            }
+        };
         let harness = Harness::builder()
             .with_size([960.0, 900.0])
-            .build_ui_state(|ui, window: &mut Window| window.show(ui), window);
+            .build_ui_state(show, window);
         (harness, fake)
     }
 
@@ -568,7 +640,7 @@ pub(crate) mod tests {
         click(&mut window, "Replace the original");
         for _ in 0..100 {
             window.run_steps(1);
-            if window.query_by_label("Cancel").is_none() {
+            if !fake.asked.borrow().is_empty() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
