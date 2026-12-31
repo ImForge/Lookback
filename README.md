@@ -81,6 +81,10 @@ Choose "Cut" in the menu below a clip to keep only the best part. The two pictur
 
 Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the microphone mixed into the PC's sound, because most apps only play one track. Lookback uploads nothing: it shows you the file, and you send it wherever you like.
 
+## HDR screens
+
+If HDR is on in Windows, clips still get normal colours, so they look right in every player and chat app. Very bright parts, such as the sun, keep their detail instead of turning into a white spot.
+
 ## Limits
 
 A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture. Lookback warns you when a game stays black.

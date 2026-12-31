@@ -1,4 +1,5 @@
 mod gpu;
+mod hdr;
 mod screen;
 mod session;
 mod window;

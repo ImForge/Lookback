@@ -29,10 +29,15 @@ use windows::{
     core::{Interface, factory},
 };
 
-use super::{Gpu, Screen, WindowInfo};
+use super::{
+    Gpu, Screen, WindowInfo,
+    hdr::{DisplayWatch, InUse, ToneMapper},
+};
 use crate::{Error, Image, Result};
 
-const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+/// The range of a normal screen, and light without a limit.
+const NORMAL: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+const HDR: DirectXPixelFormat = DirectXPixelFormat::R16G16B16A16Float;
 
 /// One frame that is being shown, one that is waiting for us, and one for
 /// Windows to draw into.
@@ -71,6 +76,9 @@ pub struct CaptureSession {
     frame_ready: Receiver<()>,
     closed: Arc<AtomicBool>,
     pool_size: SizeInt32,
+    display: DisplayWatch,
+    /// Only for HDR screens.
+    tone_mapper: Option<ToneMapper>,
 }
 
 impl CaptureSession {
@@ -106,9 +114,14 @@ impl CaptureSession {
         // "Free threaded" means it does not need a window message loop.
         let device = gpu.winrt_device()?;
         let pool_size = item.Size()?;
+        let display = match target {
+            Target::Screen(screen) => DisplayWatch::screen(HMONITOR(screen.handle as *mut _)),
+            Target::Window(window) => DisplayWatch::window(HWND(window.handle as *mut _)),
+        };
+        let tone_mapper = tone_mapper(gpu, &display);
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &device,
-            PIXEL_FORMAT,
+            pixel_format(&tone_mapper),
             FRAMES_IN_POOL,
             pool_size,
         )?;
@@ -139,6 +152,8 @@ impl CaptureSession {
             frame_ready,
             closed,
             pool_size,
+            display,
+            tone_mapper,
         })
     }
 
@@ -164,7 +179,7 @@ impl CaptureSession {
         while let Some(frame) = self.take_frame()? {
             latest = Some(frame);
         }
-        Ok(latest)
+        latest.map(|frame| self.prepare(frame)).transpose()
     }
 
     /// Waits for the next frame.
@@ -175,7 +190,7 @@ impl CaptureSession {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(frame) = self.take_frame()? {
-                return Ok(frame);
+                return self.prepare(frame);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if self.frame_ready.recv_timeout(left).is_err() {
@@ -184,7 +199,12 @@ impl CaptureSession {
         }
     }
 
-    fn take_frame(&mut self) -> Result<Option<GpuFrame>> {
+    fn take_frame(&mut self) -> Result<Option<CloseOnDrop>> {
+        if self.display.look() {
+            self.tone_mapper = tone_mapper(&self.gpu, &self.display);
+            self.rebuild_pool(self.pool_size)?;
+        }
+
         let frame = match self.pool.TryGetNextFrame() {
             Ok(frame) => CloseOnDrop(frame),
             // An "error" with a success code means there was no frame.
@@ -197,23 +217,52 @@ impl CaptureSession {
         let size = frame.0.ContentSize()?;
         if size != self.pool_size && size.Width > 0 && size.Height > 0 {
             drop(frame);
-            self.pool
-                .Recreate(&self.device, PIXEL_FORMAT, FRAMES_IN_POOL, size)?;
-            self.pool_size = size;
+            self.rebuild_pool(size)?;
             return Ok(None);
         }
+        Ok(Some(frame))
+    }
+
+    fn rebuild_pool(&mut self, size: SizeInt32) -> Result<()> {
+        let format = pixel_format(&self.tone_mapper);
+        self.pool
+            .Recreate(&self.device, format, FRAMES_IN_POOL, size)?;
+        self.pool_size = size;
+        Ok(())
+    }
+
+    fn prepare(&mut self, frame: CloseOnDrop) -> Result<GpuFrame> {
+        let size = frame.0.ContentSize()?;
+        let width = size.Width.clamp(0, self.pool_size.Width) as u32;
+        let height = size.Height.clamp(0, self.pool_size.Height) as u32;
 
         let access: IDirect3DDxgiInterfaceAccess = frame.0.Surface()?.cast()?;
         // SAFETY: a captured surface is always backed by a D3D11 texture.
         let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
-        Ok(Some(GpuFrame {
+        let (texture, owner) = match &mut self.tone_mapper {
+            Some(mapper) => {
+                let (texture, in_use) = mapper.map(&texture, (width, height))?;
+                (texture, Owner::Us(in_use))
+            }
+            None => (texture, Owner::Windows(frame)),
+        };
+        Ok(GpuFrame {
             gpu: self.gpu.clone(),
             texture,
-            width: size.Width.clamp(0, self.pool_size.Width) as u32,
-            height: size.Height.clamp(0, self.pool_size.Height) as u32,
-            _frame: frame,
-        }))
+            width,
+            height,
+            _owner: owner,
+        })
     }
+}
+
+/// Without one, HDR pictures still work, but bright parts are plain white.
+fn tone_mapper(gpu: &Gpu, display: &DisplayWatch) -> Option<ToneMapper> {
+    ToneMapper::new(gpu, display.white()?).ok()
+}
+
+fn pixel_format(tone_mapper: &Option<ToneMapper>) -> DirectXPixelFormat {
+    if tone_mapper.is_some() { HDR } else { NORMAL }
 }
 
 impl Drop for CaptureSession {
@@ -232,7 +281,13 @@ pub struct GpuFrame {
     texture: ID3D11Texture2D,
     width: u32,
     height: u32,
-    _frame: CloseOnDrop,
+    _owner: Owner,
+}
+
+/// Whoever may draw into the frame's texture again once this is dropped.
+enum Owner {
+    Windows(#[expect(dead_code, reason = "only kept")] CloseOnDrop),
+    Us(#[expect(dead_code, reason = "only kept")] InUse),
 }
 
 impl GpuFrame {
