@@ -165,6 +165,12 @@ impl System for Outside {
             .collect()
     }
 
+    fn game_names(&self) -> Vec<String> {
+        Games::load(&self.files.games)
+            .map(|games| games.names())
+            .unwrap_or_default()
+    }
+
     fn add_game(&self, name: &str, exe: &str) -> Result<(), String> {
         Games::add(&self.files.games, name, exe).map_err(|error| error.to_string())
     }

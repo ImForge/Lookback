@@ -1,10 +1,10 @@
 //! The pages with settings.
 
 use eframe::egui::{
-    Button, Checkbox, Color32, ComboBox, DragValue, ProgressBar, RichText, Slider, SliderClamping,
-    TextEdit, Ui,
+    Button, Checkbox, CollapsingHeader, Color32, ComboBox, DragValue, ProgressBar, RichText, Role,
+    Slider, SliderClamping, TextEdit, Ui, WidgetInfo,
 };
-use lookback_config::{Config, Length};
+use lookback_config::{Capture, Config, Length, Profile};
 
 use crate::{
     System,
@@ -26,7 +26,8 @@ const PRESETS: [(&str, u32, u32, u32); 3] = [
 /// What new keys are for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeysFor {
-    Length(usize),
+    /// The place of a clip length, for all games or for one profile.
+    Length(Option<usize>, usize),
     Microphone,
 }
 
@@ -101,7 +102,10 @@ impl Settings {
         self.take_keys(ui);
         match page {
             Page::Clips => {}
-            Page::Games => return self.games.show(ui, &mut self.config, system),
+            Page::Games => {
+                self.games.show(ui, &mut self.config, system)?;
+                self.profiles(ui, system);
+            }
             Page::Shortcuts => self.shortcuts(ui),
             Page::Video => self.video(ui),
             Page::Sound => self.sound(ui),
@@ -119,7 +123,10 @@ impl Settings {
         match ui.input(keys::pressed) {
             Some(Pressed::Hotkey(keys)) => {
                 let place = match purpose {
-                    KeysFor::Length(i) => &mut self.config.clip.lengths[i].hotkey,
+                    KeysFor::Length(None, i) => &mut self.config.clip.lengths[i].hotkey,
+                    KeysFor::Length(Some(profile), i) => {
+                        &mut self.config.games.profiles[profile].lengths[i].hotkey
+                    }
                     KeysFor::Microphone => &mut self.config.audio.microphone_hotkey,
                 };
                 *place = keys;
@@ -131,7 +138,20 @@ impl Settings {
     }
 
     fn shortcuts(&mut self, ui: &mut Ui) {
-        card(ui, "Save a clip", |ui| self.lengths(ui));
+        card(ui, "Save a clip", |ui| {
+            note(
+                ui,
+                "Each length has its own keys. They work while you play. To change them, click \
+                 the keys and press new ones.",
+            );
+            let lengths = &mut self.config.clip.lengths;
+            edit_lengths(ui, &mut self.choosing_keys, None, lengths);
+            note(
+                ui,
+                "Letters, numbers and arrows need Ctrl or Alt, because a hotkey stops working in \
+                 every other program.",
+            );
+        });
         card(ui, "Moments that are not over yet", |ui| {
             let after = &mut self.config.clip.seconds_after;
             ui.horizontal(|ui| {
@@ -184,100 +204,86 @@ impl Settings {
         });
     }
 
-    fn lengths(&mut self, ui: &mut Ui) {
-        note(
-            ui,
-            "Each length has its own keys. They work while you play. To change them, click the \
-             keys and press new ones.",
-        );
-        let lengths = &mut self.config.clip.lengths;
-        let removable = lengths.len() > 1;
-        let mut remove = None;
-        for (i, length) in lengths.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label("Save the last");
-                ui.add(
-                    DragValue::new(&mut length.seconds)
-                        .range(1..=600)
-                        .suffix(" seconds"),
-                );
-                ui.label("with");
-                keys_button(
-                    ui,
-                    &mut self.choosing_keys,
-                    KeysFor::Length(i),
-                    &length.hotkey,
-                );
-                if removable && ui.button("Remove").clicked() {
-                    remove = Some(i);
-                }
+    fn profiles(&mut self, ui: &mut Ui, system: &dyn System) {
+        card(ui, "Settings for one game", |ui| {
+            note(
+                ui,
+                "A game can have its own quality, clip lengths and keys. They replace the general \
+                 ones while Lookback records that game.",
+            );
+            let max_memory = u64::from(self.config.capture.max_memory_mb);
+            let profiles = &mut self.config.games.profiles;
+            let mut remove = None;
+            for (i, profile) in profiles.iter_mut().enumerate() {
+                let title = RichText::new(&profile.game).strong();
+                CollapsingHeader::new(title)
+                    .id_salt(("profile", &profile.game))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        let lengths = &mut profile.lengths;
+                        edit_lengths(ui, &mut self.choosing_keys, Some(i), lengths);
+                        edit_quality(
+                            ui,
+                            &mut profile.max_height,
+                            &mut profile.fps,
+                            &mut profile.bitrate_mbps,
+                        );
+                        let longest = profile.lengths.iter().map(|l| l.seconds).max();
+                        let needed =
+                            u64::from(profile.bitrate_mbps) * longest.unwrap_or_default() / 8;
+                        if needed > max_memory {
+                            let text = format!(
+                                "This needs about {needed} MB of memory, but Lookback may use \
+                                 {max_memory} MB. Clips get shorter, unless you allow more on \
+                                 the page \"Video and memory\"."
+                            );
+                            ui.colored_label(AMBER, text);
+                        }
+                        let text = format!("Use the general settings for {}", profile.game);
+                        if ui.button(text).clicked() {
+                            remove = Some(i);
+                        }
+                    });
+            }
+            if let Some(i) = remove {
+                profiles.remove(i);
+                self.choosing_keys = None;
+            }
+            let mut chosen = None;
+            let list = ComboBox::from_id_salt("new profile")
+                .selected_text("Add a game...")
+                .show_ui(ui, |ui| {
+                    for game in system.game_names() {
+                        let has = |p: &Profile| p.game.eq_ignore_ascii_case(&game);
+                        if !self.config.games.profiles.iter().any(has)
+                            && ui.selectable_label(false, &game).clicked()
+                        {
+                            chosen = Some(game);
+                        }
+                    }
+                });
+            list.response.widget_info(|| {
+                WidgetInfo::labeled(Role::ComboBox, true, "Add settings for a game")
             });
-        }
-        if let Some(i) = remove {
-            lengths.remove(i);
-            self.choosing_keys = None;
-        }
-        if ui.button("Add another length").clicked() {
-            lengths.push(new_length(lengths));
-        }
-        note(
-            ui,
-            "Letters, numbers and arrows need Ctrl or Alt, because a hotkey stops working in \
-             every other program.",
-        );
+            if let Some(game) = chosen {
+                self.config.add_profile(&game);
+            }
+        });
     }
 
     fn video(&mut self, ui: &mut Ui) {
-        card(ui, "Quality", |ui| self.quality(ui));
+        card(ui, "Quality", |ui| {
+            let capture = &mut self.config.capture;
+            let Capture {
+                max_height,
+                fps,
+                bitrate_mbps,
+                ..
+            } = capture;
+            edit_quality(ui, max_height, fps, bitrate_mbps);
+            ui.checkbox(&mut capture.cursor, "Show the mouse cursor in clips");
+        });
         card(ui, "Memory", |ui| self.memory(ui));
-    }
-
-    fn quality(&mut self, ui: &mut Ui) {
-        let capture = &mut self.config.capture;
-        ui.horizontal(|ui| {
-            for (name, height, fps, mbps) in PRESETS {
-                let now = (capture.max_height, capture.fps, capture.bitrate_mbps);
-                let chosen = now == (height, fps, mbps);
-                if ui.add(Button::new(name).selected(chosen)).clicked() {
-                    (capture.max_height, capture.fps, capture.bitrate_mbps) = (height, fps, mbps);
-                }
-            }
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let label = ui.label("Largest size");
-            ComboBox::from_id_salt("size")
-                .selected_text(size_name(capture.max_height))
-                .show_ui(ui, |ui| {
-                    for height in [720, 1080, 1440, 2160] {
-                        ui.selectable_value(&mut capture.max_height, height, size_name(height));
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        });
-        ui.horizontal(|ui| {
-            let label = ui.label("Frames per second");
-            ComboBox::from_id_salt("fps")
-                .selected_text(capture.fps.to_string())
-                .show_ui(ui, |ui| {
-                    for fps in [30, 60, 90, 120] {
-                        ui.selectable_value(&mut capture.fps, fps, fps.to_string());
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        });
-        ui.horizontal(|ui| {
-            ui.label("Quality");
-            ui.add(
-                Slider::new(&mut capture.bitrate_mbps, 5..=100)
-                    .text("megabits per second")
-                    // A higher number typed into the file is kept.
-                    .clamping(SliderClamping::Never),
-            );
-        });
-        ui.checkbox(&mut capture.cursor, "Show the mouse cursor in clips");
     }
 
     fn memory(&mut self, ui: &mut Ui) {
@@ -458,6 +464,85 @@ impl Settings {
         });
         result
     }
+}
+
+/// Clip lengths, for all games or for the profile at that place.
+fn edit_lengths(
+    ui: &mut Ui,
+    choosing: &mut Option<KeysFor>,
+    profile: Option<usize>,
+    lengths: &mut Vec<Length>,
+) {
+    let removable = lengths.len() > 1;
+    let mut remove = None;
+    for (i, length) in lengths.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label("Save the last");
+            ui.add(
+                DragValue::new(&mut length.seconds)
+                    .range(1..=600)
+                    .suffix(" seconds"),
+            );
+            ui.label("with");
+            keys_button(ui, choosing, KeysFor::Length(profile, i), &length.hotkey);
+            if removable && ui.button("Remove").clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        lengths.remove(i);
+        *choosing = None;
+    }
+    if ui.button("Add another length").clicked() {
+        lengths.push(new_length(lengths));
+    }
+}
+
+fn edit_quality(ui: &mut Ui, max_height: &mut u32, fps: &mut u32, mbps: &mut u32) {
+    ui.horizontal(|ui| {
+        for (name, preset_height, preset_fps, preset_mbps) in PRESETS {
+            let preset = (preset_height, preset_fps, preset_mbps);
+            let chosen = (*max_height, *fps, *mbps) == preset;
+            if ui.add(Button::new(name).selected(chosen)).clicked() {
+                (*max_height, *fps, *mbps) = preset;
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let label = ui.label("Largest size");
+        ComboBox::from_id_salt("size")
+            .selected_text(size_name(*max_height))
+            .show_ui(ui, |ui| {
+                for height in [720, 1080, 1440, 2160] {
+                    ui.selectable_value(max_height, height, size_name(height));
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    ui.horizontal(|ui| {
+        let label = ui.label("Frames per second");
+        ComboBox::from_id_salt("fps")
+            .selected_text(fps.to_string())
+            .show_ui(ui, |ui| {
+                for choice in [30, 60, 90, 120] {
+                    ui.selectable_value(fps, choice, choice.to_string());
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+    ui.horizontal(|ui| {
+        ui.label("Quality");
+        ui.add(
+            Slider::new(mbps, 5..=100)
+                .text("megabits per second")
+                // A higher number typed into the file is kept.
+                .clamping(SliderClamping::Never),
+        );
+    });
 }
 
 /// Shows the keys, and starts to wait for new ones on a click.

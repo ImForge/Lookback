@@ -39,6 +39,7 @@ pub struct Config {
     pub clip: Clip,
     pub audio: Audio,
     pub notifications: Notifications,
+    pub games: Games,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +103,24 @@ pub struct Audio {
 pub struct Notifications {
     pub show: bool,
     pub sound: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Games {
+    pub profiles: Vec<Profile>,
+}
+
+/// What is different while one game is recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// The name of the game, as in the list of games.
+    pub game: String,
+    pub max_height: u32,
+    pub fps: u32,
+    pub bitrate_mbps: u32,
+    pub lengths: Vec<Length>,
 }
 
 impl Config {
@@ -191,8 +210,50 @@ impl Config {
         Ok(config)
     }
 
+    /// Adds a profile that starts with the general settings.
+    pub fn add_profile(&mut self, game: &str) {
+        self.games.profiles.push(Profile {
+            game: game.to_owned(),
+            max_height: self.capture.max_height,
+            fps: self.capture.fps,
+            bitrate_mbps: self.capture.bitrate_mbps,
+            lengths: self.clip.lengths.clone(),
+        });
+    }
+
+    /// The settings to use while this game is recorded.
+    pub fn for_game(&self, game: &str) -> Self {
+        let mut config = self.clone();
+        let profiles = &self.games.profiles;
+        if let Some(profile) = profiles.iter().find(|p| p.game.eq_ignore_ascii_case(game)) {
+            config.capture.max_height = profile.max_height;
+            config.capture.fps = profile.fps;
+            config.capture.bitrate_mbps = profile.bitrate_mbps;
+            config.clip.lengths.clone_from(&profile.lengths);
+        }
+        config
+    }
+
     /// Says what is wrong if a value is not allowed.
     pub fn check(&self) -> Result<(), String> {
+        self.check_values()?;
+        let profiles = &self.games.profiles;
+        for (i, profile) in profiles.iter().enumerate() {
+            let game = &profile.game;
+            if profiles[..i]
+                .iter()
+                .any(|p| p.game.eq_ignore_ascii_case(game))
+            {
+                return Err(format!("{game} has two sets of settings"));
+            }
+            self.for_game(game)
+                .check_values()
+                .map_err(|problem| format!("{game}: {problem}"))?;
+        }
+        Ok(())
+    }
+
+    fn check_values(&self) -> Result<(), String> {
         let lengths = &self.clip.lengths;
         let hotkeys = self.hotkeys();
         let used_twice = |keys: &&&str| {
@@ -360,6 +421,28 @@ mod tests {
         let comments = |text: &str| text.lines().filter(|l| l.starts_with('#')).count();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(comments(&text), comments(DEFAULT));
+    }
+
+    #[test]
+    fn a_game_can_have_its_own_settings() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        let mut config = Config::load(&path).unwrap();
+        config.add_profile("Hades");
+        config.games.profiles[0].fps = 120;
+        config.games.profiles[0].lengths[0].seconds = 90;
+        config.save(&path).unwrap();
+        let config = Config::load(&path).unwrap();
+        let hades = config.for_game("hades");
+        assert_eq!((hades.capture.fps, hades.longest_clip()), (120, 90));
+        assert_eq!(config.for_game("Celeste"), config);
+
+        let mut wrong = config.clone();
+        wrong.games.profiles[0].fps = 0;
+        assert!(wrong.check().unwrap_err().starts_with("Hades: fps"));
+        let mut twice = config;
+        twice.add_profile("HADES");
+        assert!(twice.check().unwrap_err().contains("two sets"));
     }
 
     #[test]

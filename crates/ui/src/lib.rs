@@ -52,6 +52,8 @@ pub trait System {
     fn screens(&self) -> Vec<String>;
     /// Open programs that are not in the list of games.
     fn open_programs(&self) -> Vec<Program>;
+    /// The names of all games that Lookback knows.
+    fn game_names(&self) -> Vec<String>;
     /// Adds a program to the person's own list of games.
     fn add_game(&self, name: &str, exe: &str) -> Result<(), String>;
     /// The person's own list of games, and the folder with logs.

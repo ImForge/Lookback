@@ -10,7 +10,6 @@
 
 In this order, unless someone needs a later one badly:
 
-- Settings per game
 - Shrink a clip to a size that chat apps accept
 - Record a whole session, with a start and a stop
 - HDR

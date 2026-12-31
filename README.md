@@ -44,6 +44,8 @@ The built-in list is [`crates/detect/games.toml`](crates/detect/games.toml). Add
 
 On the same page you can record a whole screen instead, all the time and whatever is on it. That also helps with a game that gives a black picture.
 
+A game can also have its own quality, clip lengths and keys, on the same page.
+
 ## Settings and storage
 
 Lookback starts with Windows and waits next to the clock. You can turn that off on the General page of its window.

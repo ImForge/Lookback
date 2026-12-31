@@ -78,3 +78,9 @@ voice_chat = false
 show = true
 # Play a short sound at those moments. You hear it while playing too.
 sound = true
+
+[games]
+# Other quality and clip lengths for single games. The window can change these,
+# or write one line for each game, such as:
+#   { game = "Hades", max_height = 1440, fps = 60, bitrate_mbps = 40, lengths = [{ seconds = 60, hotkey = "F9" }] },
+profiles = []

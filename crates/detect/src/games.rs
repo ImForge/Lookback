@@ -107,6 +107,14 @@ impl Games {
         Ok(Self(games))
     }
 
+    /// The names of all games, sorted.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.0.iter().map(|game| game.name.clone()).collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup();
+        names
+    }
+
     /// The name of the game that a window belongs to, if it is a known one.
     pub fn recognise(&self, exe: &str, title: &str) -> Option<&str> {
         let title = title.to_lowercase();

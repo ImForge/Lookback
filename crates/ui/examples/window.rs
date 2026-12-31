@@ -91,6 +91,9 @@ impl System for Example {
             })
             .into()
     }
+    fn game_names(&self) -> Vec<String> {
+        ["Celeste", "Hades"].map(str::to_owned).into()
+    }
     fn add_game(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }

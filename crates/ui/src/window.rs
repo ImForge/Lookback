@@ -287,6 +287,9 @@ pub(crate) mod tests {
                 })
                 .into()
         }
+        fn game_names(&self) -> Vec<String> {
+            ["Celeste", "Hades"].map(str::to_owned).into()
+        }
         fn add_game(&self, name: &str, exe: &str) -> Result<(), String> {
             self.asked.borrow_mut().push(format!("add {name} {exe}"));
             Ok(())
@@ -500,6 +503,25 @@ pub(crate) mod tests {
             .map(|l| (l.seconds, l.hotkey.as_str()))
             .collect();
         assert_eq!(lengths, [(30, "Alt+F9"), (60, "Ctrl+Shift+F11")]);
+    }
+
+    #[test]
+    fn a_game_can_have_its_own_settings() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Games and screens");
+        click(&mut window, "Add settings for a game");
+        click(&mut window, "Celeste");
+        window.run_steps(10);
+        click(&mut window, "High quality");
+        click(&mut window, "Ctrl+Shift+F10");
+        window.key_press(Key::F9);
+        window.run_steps(4);
+        click(&mut window, "Save changes");
+        let config = fake.saved.borrow()[0].clone();
+        assert_eq!(config.capture.max_height, 1080);
+        let celeste = config.for_game("Celeste");
+        assert_eq!(celeste.capture.max_height, 1440);
+        assert_eq!(celeste.clip.lengths[0].hotkey, "F9");
     }
 
     #[test]

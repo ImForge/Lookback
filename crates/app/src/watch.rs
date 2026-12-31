@@ -78,6 +78,8 @@ struct Watcher {
     files: Files,
     /// When the settings and the list of games were last changed.
     changed: [Option<SystemTime>; 2],
+    settings: Config,
+    /// The same, with what is different for the game in `recording`.
     config: Config,
     games: Games,
     hotkeys: Hotkeys,
@@ -105,6 +107,7 @@ impl Watcher {
             failed: None,
             black: None,
             files,
+            settings: config.clone(),
             config,
             games,
         };
@@ -197,6 +200,27 @@ impl Watcher {
     fn end_recording(&mut self) {
         self.save_waiting(true);
         self.recording = None;
+        let settings = self.settings.clone();
+        if let Err(error) = self.use_config(settings) {
+            tracing::warn!("could not go back to the general settings: {error:#}");
+        }
+    }
+
+    /// Changes the keys and the menu if needed.
+    fn use_config(&mut self, new: Config) -> anyhow::Result<()> {
+        let old = std::mem::replace(&mut self.config, new);
+        let new = &self.config;
+        let other_lengths = old.clip.lengths != new.clip.lengths;
+        if other_lengths {
+            self.tray.set_lengths(&new.clip.lengths)?;
+            self.tray.allow_saving(self.recording.is_some());
+        }
+        if other_lengths || old.hotkeys() != new.hotkeys() {
+            // Give the old keys back first, in case they are used again.
+            self.hotkeys.clear();
+            self.hotkeys = ask_for_hotkeys(new)?;
+        }
+        Ok(())
     }
 
     fn save(&self, seconds: u64) {
@@ -287,7 +311,7 @@ impl Watcher {
             if ended.elapsed() < KEEP_AFTER_CLOSE {
                 return;
             }
-            self.recording = None;
+            self.end_recording();
         } else {
             tracing::info!(game = recording.game, "closed, waiting for a game");
             recording.ended = Some(Instant::now());
@@ -312,6 +336,7 @@ impl Watcher {
             self.black = None;
             return Ok(());
         };
+        self.use_config(self.settings.for_game(&game))?;
         match start(&target, &self.config) {
             Ok(recorder) => {
                 tracing::info!(game, "recording a game");
@@ -355,28 +380,23 @@ impl Watcher {
         // Read both before changing anything.
         let config = self.files.load_config()?;
         self.games = Games::load(&self.files.games)?;
-        let old = std::mem::replace(&mut self.config, config);
-        let new = &self.config;
         tracing::info!("using new settings");
-
-        if old.clip.lengths != new.clip.lengths {
-            self.tray.set_lengths(&new.clip.lengths)?;
-        }
-        if old.hotkeys() != new.hotkeys() || old.clip.lengths != new.clip.lengths {
-            self.hotkeys = {
-                // Give the old keys back first, in case they are used again.
-                self.hotkeys.clear();
-                ask_for_hotkeys(new)?
-            };
-        }
-        if old.general != new.general {
+        let general = config.general != self.settings.general;
+        self.settings = config;
+        if general {
             self.start_with_windows();
         }
+
+        let game = self.recording.as_ref().map(|r| r.game.as_str());
+        let new = self.settings.for_game(game.unwrap_or_default());
+        let old = &self.config;
         let restart = old.capture != new.capture
-            || sources(&old) != sources(new)
+            || sources(old) != sources(&new)
             || old.longest_clip() != new.longest_clip();
         if restart && self.recording.as_ref().is_some_and(|r| r.ended.is_none()) {
             self.end_recording();
+        } else {
+            self.use_config(new)?;
         }
         self.microphone = Microphone::new(&self.config);
         self.set_microphone();
