@@ -14,6 +14,7 @@ const WAIT_MS: u32 = 500;
 pub enum Purpose {
     /// Save this many seconds.
     Save(u64),
+    Session,
     Microphone,
 }
 
@@ -34,7 +35,10 @@ impl Hotkeys {
         let lengths = config.clip.lengths.iter();
         let all = lengths
             .map(|length| (&length.hotkey, Purpose::Save(length.seconds)))
-            .chain([(&config.audio.microphone_hotkey, Purpose::Microphone)]);
+            .chain([
+                (&config.session.hotkey, Purpose::Session),
+                (&config.audio.microphone_hotkey, Purpose::Microphone),
+            ]);
         for (keys, purpose) in all {
             if !keys.is_empty()
                 && let Err(error) = hotkeys.add(keys, purpose)

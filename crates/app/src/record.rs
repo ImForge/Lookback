@@ -101,7 +101,8 @@ pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
         for (purpose, down) in hotkeys.changes() {
             match purpose {
                 Purpose::Save(seconds) if down => waiting.add(seconds, &config),
-                Purpose::Save(_) => {}
+                // Only the program next to the clock does sessions.
+                Purpose::Save(_) | Purpose::Session => {}
                 Purpose::Microphone => {
                     if let Some(on) = microphone.follow(down, &config) {
                         println!("The microphone is {}.", if on { "on" } else { "off" });

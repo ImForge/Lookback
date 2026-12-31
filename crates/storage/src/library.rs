@@ -52,6 +52,26 @@ impl Clip {
     }
 }
 
+/// A recording that is written while it goes on. Until it is complete, it has
+/// another ending, so that nobody takes it for a clip.
+#[derive(Debug)]
+pub struct LongClip {
+    path: PathBuf,
+    details: Details,
+    /// The most that it may take.
+    pub max_bytes: u64,
+}
+
+impl LongClip {
+    /// The file to write to.
+    pub fn unfinished(&self) -> PathBuf {
+        unfinished_path(&self.path)
+    }
+}
+
+/// Less room than this is not worth starting a long recording for.
+const LEAST_ROOM: u64 = 100_000_000;
+
 /// The folder with saved clips.
 pub struct Library {
     folder: PathBuf,
@@ -76,17 +96,116 @@ impl Library {
     /// All clips, oldest first. Looks in the folder and the folders inside it.
     pub fn clips(&self) -> Result<Vec<Clip>> {
         let mut clips = Vec::new();
+        for entry in self.files()? {
+            clips.extend(read_clip(&entry)?);
+        }
+        clips.sort_by_key(|clip| clip.stored().saved_at);
+        Ok(clips)
+    }
+
+    /// Every file in the folder and the folders inside it.
+    fn files(&self) -> io::Result<Vec<fs::DirEntry>> {
+        let mut files = Vec::new();
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             if entry.file_type()?.is_dir() {
                 for entry in fs::read_dir(entry.path())? {
-                    clips.extend(read_clip(&entry?)?);
+                    files.push(entry?);
                 }
             } else {
-                clips.extend(read_clip(&entry)?);
+                files.push(entry);
             }
         }
-        clips.sort_by_key(|clip| clip.stored().saved_at);
+        Ok(files)
+    }
+
+    /// Recordings that are not complete, and how much they take.
+    fn unfinished(&self) -> io::Result<Vec<(PathBuf, u64)>> {
+        let files = self.files()?.into_iter();
+        files
+            .filter(|file| file.path().extension().is_some_and(|e| e == UNFINISHED))
+            .map(|file| Ok((file.path(), file.metadata()?.len())))
+            .collect()
+    }
+
+    /// What counts towards the limit. A recording that still goes on is never
+    /// deleted.
+    fn stored(&self, clips: &[Clip]) -> io::Result<Vec<Stored>> {
+        let unfinished = self.unfinished()?.into_iter().map(|(_, bytes)| Stored {
+            bytes,
+            saved_at: u64::MAX,
+            protected: true,
+        });
+        Ok(clips.iter().map(Clip::stored).chain(unfinished).collect())
+    }
+
+    /// Prepares a recording that will be written while it goes on. It may take
+    /// all the room that is left. Nothing is deleted to make more.
+    pub fn start_long(&self, name: &str, details: Details) -> Result<LongClip> {
+        let stored = self.stored(&self.clips()?)?;
+        let free = fs4::available_space(&self.folder)?;
+        let rules = Rules {
+            overwrite_oldest: false,
+            ..self.rules
+        };
+        decide(&rules, &stored, free, LEAST_ROOM)?;
+        let used: u64 = stored.iter().map(|stored| stored.bytes).sum();
+        let folder = self.folder.join(file_name(&details.title));
+        fs::create_dir_all(&folder)?;
+        let path = free_path(&folder, name);
+        write_details(&path, &details)?;
+        Ok(LongClip {
+            path,
+            details,
+            max_bytes: (rules.max_bytes - used).min(free - rules.min_free_bytes),
+        })
+    }
+
+    /// Makes a complete recording a clip. Returns it, and whether to warn that
+    /// storage is filling up.
+    pub fn finish_long(&self, long: LongClip, length_seconds: f32) -> Result<(Clip, bool)> {
+        let mut details = long.details;
+        details.length_seconds = length_seconds;
+        write_details(&long.path, &details)?;
+        fs::rename(unfinished_path(&long.path), &long.path)?;
+        let clip = Clip {
+            bytes: fs::metadata(&long.path)?.len(),
+            path: long.path,
+            details: Some(details),
+        };
+        let used: u64 = self.clips()?.iter().map(|clip| clip.bytes).sum();
+        let level = u128::from(self.rules.max_bytes) * u128::from(self.rules.warn_at_percent);
+        let reached = |used: u64| u128::from(used) * 100 >= level;
+        Ok((clip.clone(), reached(used) && !reached(used - clip.bytes)))
+    }
+
+    /// Forgets a recording that has nothing in it.
+    pub fn drop_long(&self, long: &LongClip) {
+        let _ = fs::remove_file(long.unfinished());
+        let _ = fs::remove_file(details_path(&long.path));
+    }
+
+    /// Looks for recordings that were cut short by a crash. `repair` makes such
+    /// a file complete and returns its length in seconds, or `None` if that is
+    /// not possible. Returns the clips that were saved this way.
+    pub fn recover_long(&self, repair: impl Fn(&Path) -> Option<f32>) -> Result<Vec<Clip>> {
+        let mut clips = Vec::new();
+        for (unfinished, _) in self.unfinished()? {
+            let path = unfinished.with_extension("");
+            let details = fs::read(details_path(&path))
+                .ok()
+                .and_then(|json| serde_json::from_slice(&json).ok());
+            // Without details, it is not ours to change.
+            let Some(details) = details else { continue };
+            if let Some(length) = repair(&unfinished) {
+                let long = LongClip {
+                    path,
+                    details,
+                    max_bytes: 0,
+                };
+                clips.push(self.finish_long(long, length)?.0);
+            }
+        }
         Ok(clips)
     }
 
@@ -109,7 +228,7 @@ impl Library {
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         let clips = self.clips()?;
-        let stored: Vec<Stored> = clips.iter().map(Clip::stored).collect();
+        let stored = self.stored(&clips)?;
         let free = fs4::available_space(&self.folder)?;
         let plan = decide(&self.rules, &stored, free, max_bytes)?;
 
@@ -216,6 +335,13 @@ fn read_clip(entry: &fs::DirEntry) -> Result<Option<Clip>> {
     }))
 }
 
+/// The ending of recordings that still go on, after `.mp4`.
+const UNFINISHED: &str = "recording";
+
+fn unfinished_path(clip: &Path) -> PathBuf {
+    clip.with_extension(format!("mp4.{UNFINISHED}"))
+}
+
 fn details_path(clip: &Path) -> PathBuf {
     clip.with_extension("json")
 }
@@ -277,7 +403,7 @@ fn free_path(folder: &Path, name: &str) -> PathBuf {
     let others = (2..).map(|n| folder.join(format!("{name} ({n}).mp4")));
     std::iter::once(first)
         .chain(others)
-        .find(|path| !path.exists())
+        .find(|path| !path.exists() && !unfinished_path(path).exists())
         .expect("the list of names never ends")
 }
 

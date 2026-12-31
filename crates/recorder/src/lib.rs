@@ -8,6 +8,7 @@
 
 mod clock;
 mod pipeline;
+mod session;
 mod sound;
 mod timers;
 
@@ -27,7 +28,9 @@ use std::{
 use clock::Clock;
 use lookback_buffer::{Packet, RingBuffer};
 use lookback_capture::Target;
-use lookback_mux::{Audio, Video};
+use lookback_mux::{Audio, SessionFormat, Video};
+pub use session::SessionEnd;
+use session::{Feed, Session};
 use sound::Track;
 
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +43,9 @@ pub enum Error {
 
     #[error(transparent)]
     Save(#[from] lookback_mux::Error),
+
+    #[error("nothing has been recorded yet")]
+    NothingYet,
 
     #[error("the recording stopped unexpectedly")]
     Crashed,
@@ -133,6 +139,7 @@ pub struct Recorder {
     shared: Arc<Shared>,
     video: Option<JoinHandle<Result<()>>>,
     sound: Vec<JoinHandle<()>>,
+    session: Option<Session>,
 }
 
 /// What the recording thread and the rest of the app both use.
@@ -151,6 +158,26 @@ struct Recording {
     height: u16,
     parameter_sets: Vec<u8>,
     sound: Vec<SoundTrack>,
+    /// Gets every packet too while a session is written to the disk.
+    session: Option<Feed>,
+}
+
+impl Recording {
+    /// Stores a packet in memory, and in the session if there is one. Track 0
+    /// is the video.
+    fn push(&mut self, track: usize, packet: Packet) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.push(track, &packet))
+        {
+            self.session = None;
+        }
+        match track {
+            0 => self.buffer.push(packet),
+            track => self.sound[track - 1].buffer.push(packet),
+        }
+    }
 }
 
 struct SoundTrack {
@@ -195,6 +222,7 @@ impl Recorder {
                         buffer: RingBuffer::new(settings.length + EXTRA_SOUND, usize::MAX),
                     })
                     .collect(),
+                session: None,
             }),
             stop: AtomicBool::new(false),
             size_changed: AtomicBool::new(false),
@@ -231,6 +259,7 @@ impl Recorder {
             shared,
             video: Some(video),
             sound,
+            session: None,
         };
         // The channel closes without a message if the thread fails to start.
         if started.recv().is_err() {
@@ -290,6 +319,52 @@ impl Recorder {
         })
     }
 
+    /// Starts to write everything to a new file at `path`, until
+    /// [`stop_session`](Self::stop_session) or until it takes `max_bytes`.
+    pub fn start_session(&mut self, path: &Path, max_bytes: u64) -> Result<()> {
+        if self.session.is_some() {
+            self.stop_session().transpose()?;
+        }
+        // Holding the lock makes sure that no packet is missed or there twice.
+        let mut recording = self.shared.recording();
+        // Begins with the last keyframe, less than a second ago.
+        let video = recording.buffer.clip(Duration::ZERO);
+        let first = video.first().ok_or(Error::NothingYet)?;
+        let names = recording.sound.iter().map(|track| track.name.to_owned());
+        let format = SessionFormat {
+            width: recording.width,
+            height: recording.height,
+            frame_duration: Duration::from_secs(1) / self.settings.fps,
+            parameter_sets: recording.parameter_sets.clone(),
+            sound: names.collect(),
+        };
+        let (session, feed) = Session::start(path, format, first, max_bytes)?;
+        for (track, sound) in (1..).zip(&recording.sound) {
+            for packet in sound.buffer.clip_from(first.time) {
+                feed.push(track, &packet);
+            }
+        }
+        for packet in &video {
+            feed.push(0, packet);
+        }
+        recording.session = Some(feed);
+        drop(recording);
+        self.session = Some(session);
+        Ok(())
+    }
+
+    /// Whether a session is being written. It can also end by itself.
+    pub fn is_session_running(&self) -> bool {
+        self.session.as_ref().is_some_and(Session::is_running)
+    }
+
+    /// Ends the session and waits until its file is complete. `None` if there
+    /// was none.
+    pub fn stop_session(&mut self) -> Option<Result<SessionEnd>> {
+        self.shared.recording().session = None;
+        self.session.take().map(Session::join)
+    }
+
     /// Stops recording and reports what went wrong, if anything did.
     pub fn stop(mut self) -> Result<()> {
         self.join()
@@ -300,10 +375,12 @@ impl Recorder {
         for thread in self.sound.drain(..) {
             let _ = thread.join();
         }
-        match self.video.take() {
+        let result = match self.video.take() {
             Some(thread) => thread.join().unwrap_or(Err(Error::Crashed)),
             None => Ok(()),
-        }
+        };
+        let _ = self.stop_session();
+        result
     }
 }
 

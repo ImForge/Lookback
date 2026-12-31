@@ -11,7 +11,6 @@
 In this order, unless someone needs a later one badly:
 
 - Save a clip as a GIF
-- Record a whole session, with a start and a stop
 - HDR
 - Updates from inside Lookback, and a version that keeps its settings next to it
 - Control from other programs, such as Stream Deck

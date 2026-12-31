@@ -67,6 +67,12 @@ On the Shortcuts page, Lookback can keep recording for a few seconds after you p
 
 The same page has keys that turn the microphone in your clips off and on, or that you hold to talk. Its volume is on the Sound page.
 
+## Whole sessions
+
+Lookback can also write everything to the disk, from when you start it until you stop it or close the game. Start it in the menu of the icon, or choose keys on the Shortcuts page. The same page can do this for every game by itself. Clips still work meanwhile.
+
+If the PC crashes, you lose at most the last few seconds: Lookback repairs the file when it starts again.
+
 ## Cutting clips
 
 Choose "Cut" in the menu below a clip to keep only the best part. The two pictures show the first and last moment that stay. The result is a new clip, and the first one stays as it is. Nothing is compressed again, so this takes a moment and loses no quality.

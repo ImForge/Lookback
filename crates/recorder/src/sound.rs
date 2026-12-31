@@ -69,7 +69,8 @@ pub fn run(track: Track, place: usize, clock: Clock, shared: &Shared) -> Result<
         if !packets.is_empty() {
             let mut recording = shared.recording();
             for packet in packets.drain(..) {
-                recording.sound[place].buffer.push(packet);
+                // Track 0 is the video.
+                recording.push(place + 1, packet);
             }
         }
         thread::sleep(COLLECT_EVERY);

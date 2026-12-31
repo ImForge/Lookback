@@ -28,6 +28,7 @@ const PRESETS: [(&str, u32, u32, u32); 3] = [
 enum KeysFor {
     /// The place of a clip length, for all games or for one profile.
     Length(Option<usize>, usize),
+    Session,
     Microphone,
 }
 
@@ -127,6 +128,7 @@ impl Settings {
                     KeysFor::Length(Some(profile), i) => {
                         &mut self.config.games.profiles[profile].lengths[i].hotkey
                     }
+                    KeysFor::Session => &mut self.config.session.hotkey,
                     KeysFor::Microphone => &mut self.config.audio.microphone_hotkey,
                 };
                 *place = keys;
@@ -171,6 +173,32 @@ impl Settings {
                 }
             };
             note(ui, &text);
+        });
+        card(ui, "Record everything", |ui| {
+            let gb_per_hour = f64::from(self.config.capture.bitrate_mbps) * 0.45;
+            let session = &mut self.config.session;
+            ui.horizontal(|ui| {
+                ui.label("Start and stop with");
+                optional_keys(
+                    ui,
+                    &mut self.choosing_keys,
+                    KeysFor::Session,
+                    &mut session.hotkey,
+                );
+            });
+            ui.checkbox(
+                &mut session.automatic,
+                "Record every game like this, from start to end",
+            );
+            note(
+                ui,
+                &format!(
+                    "A session goes to the disk while you play, about {gb_per_hour:.0} GB for an \
+                     hour with your quality. It stops when the space for clips is full. You can \
+                     still save clips meanwhile. The menu of the icon next to the clock can start \
+                     it too."
+                ),
+            );
         });
         card(ui, "Microphone", |ui| {
             let audio = &mut self.config.audio;

@@ -55,6 +55,14 @@ lengths = [
 # clip of 30 seconds has 25 from before the keys and 5 from after.
 seconds_after = 0
 
+[session]
+# Keys that start to record everything to the disk, and stop it again. Empty
+# means none.
+hotkey = ""
+# Record every game this way, from start to end. This takes much more space: 9 GB
+# for an hour at 20 Mbps. It stops when max_storage_gb is reached.
+automatic = false
+
 [audio]
 # Record the sound that plays on the PC.
 pc_sound = true

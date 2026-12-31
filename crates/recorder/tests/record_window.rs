@@ -148,18 +148,21 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         voice_chat: false,
         microphone: false,
     };
-    let recorder = Recorder::start(&Target::Window(window.clone()), settings).unwrap();
+    let mut recorder = Recorder::start(&Target::Window(window.clone()), settings).unwrap();
 
     // Players of windowed games resize the window, so do that halfway.
     thread::sleep(Duration::from_secs(2));
     assert!(!recorder.size_changed());
+    let folder = std::env::temp_dir().join("lookback-recorder-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let session = folder.join("session.mp4.recording");
+    let _ = std::fs::remove_file(&session);
+    recorder.start_session(&session, u64::MAX).unwrap();
     resize(&window, 500, 300);
     thread::sleep(Duration::from_secs(4));
     assert!(recorder.is_running());
     assert!(recorder.size_changed());
 
-    let folder = std::env::temp_dir().join("lookback-recorder-test");
-    std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("clip.mp4");
     let clip = recorder.clip(settings.length).unwrap();
     clip.write(&path).unwrap();
@@ -171,7 +174,19 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         assert!(asked.elapsed() < Duration::from_secs(5), "still recording");
         thread::sleep(Duration::from_millis(50));
     }
+    assert!(recorder.is_session_running());
+    let end = recorder.stop_session().unwrap().unwrap();
     recorder.stop().unwrap();
+
+    let finished = folder.join("session.mp4");
+    std::fs::rename(&session, &finished).unwrap();
+    let whole = decode(&finished);
+    std::fs::remove_file(&finished).unwrap();
+    println!("a session of {end:?} has {} frames", whole.len());
+    assert!(!end.full);
+    assert!((4..8).contains(&end.length.as_secs()));
+    let last = whole.last().unwrap().time;
+    assert!(last.abs_diff(end.length) < Duration::from_millis(500));
 
     let bytes = path.metadata().unwrap().len();
     assert!(bytes <= clip.max_bytes(), "{bytes}");

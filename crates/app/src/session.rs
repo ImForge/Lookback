@@ -1,12 +1,16 @@
 //! What recording one window and watching for games have in common.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{
+    fs::File,
+    path::Path,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::{Context, bail};
 use lookback_capture::{Screen, Target, list_screens};
 use lookback_config::Config;
 use lookback_recorder::{Recorder, Settings};
-use lookback_storage::{Clip, Details};
+use lookback_storage::{Clip, Details, LongClip};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::library;
@@ -125,12 +129,7 @@ pub fn save_clip(
         .clip(Duration::from_secs(seconds))
         .context("nothing has been recorded yet")?;
     let seconds = clip.length().as_secs_f32();
-    let details = Details {
-        title: title.to_owned(),
-        saved_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
-        length_seconds: seconds,
-        favorite: false,
-    };
+    let details = details(title, seconds)?;
     let library = library::open(config)?;
     let (saved, warn) = library.save(&local_time(), details, clip.max_bytes(), |path| {
         clip.write(path)
@@ -151,6 +150,88 @@ pub fn save_clip(
             )
         }),
     })
+}
+
+fn details(title: &str, length_seconds: f32) -> anyhow::Result<Details> {
+    Ok(Details {
+        title: title.to_owned(),
+        saved_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
+        length_seconds,
+        favorite: false,
+    })
+}
+
+/// Starts to write everything to the disk. `None` if nothing is recorded yet,
+/// which is so for the first moment of a recording.
+pub fn start_session(
+    recorder: &mut Recorder,
+    config: &Config,
+    title: &str,
+) -> anyhow::Result<Option<LongClip>> {
+    if recorder.clip(Duration::ZERO).is_none() {
+        return Ok(None);
+    }
+    let library = library::open(config)?;
+    let long = library.start_long(&format!("{} session", local_time()), details(title, 0.0)?)?;
+    if let Err(error) = recorder.start_session(&long.unfinished(), long.max_bytes) {
+        library.drop_long(&long);
+        return Err(error.into());
+    }
+    tracing::info!(path = %long.unfinished().display(), "writing a session");
+    Ok(Some(long))
+}
+
+/// Completes the file of a session. The text says why it ended, if the person
+/// did not ask for it.
+pub fn stop_session(
+    recorder: &mut Recorder,
+    config: &Config,
+    long: LongClip,
+) -> anyhow::Result<(Clip, Option<&'static str>)> {
+    let library = library::open(config)?;
+    let end = recorder.stop_session().context("there is no session")?;
+    let end = match end {
+        Ok(end) => end,
+        Err(error) => {
+            // What was written until then may still be good.
+            let Some(length) = repair(&long.unfinished()) else {
+                library.drop_long(&long);
+                return Err(error.into());
+            };
+            let (clip, _) = library.finish_long(long, length)?;
+            return Ok((clip, Some("Writing to the disk failed after that.")));
+        }
+    };
+    let (clip, warn) = library.finish_long(long, end.length.as_secs_f32())?;
+    tracing::info!(path = %clip.path.display(), bytes = clip.bytes, ?end, "saved a session");
+    let why = if end.full {
+        Some("It stopped because the space for clips is full.")
+    } else if warn {
+        Some("The space for clips is nearly full.")
+    } else {
+        None
+    };
+    Ok((clip, why))
+}
+
+/// Saves sessions that a crash or a power cut left behind.
+pub fn recover_sessions(config: &Config) -> anyhow::Result<Vec<Clip>> {
+    Ok(library::open(config)?.recover_long(repair)?)
+}
+
+/// Makes the file of a session complete, and returns its length in seconds.
+fn repair(path: &Path) -> Option<f32> {
+    // This fails if another copy of Lookback still writes to it.
+    let repaired = File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(lookback_mux::Error::from)
+        .and_then(|file| lookback_mux::recover(&file));
+    repaired
+        .inspect_err(|error| tracing::warn!(path = %path.display(), %error, "not repaired"))
+        .ok()
+        .map(|length| length.as_secs_f32())
 }
 
 /// Such as `2027-01-31 18-05-09`. File names cannot contain colons.

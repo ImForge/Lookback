@@ -17,12 +17,16 @@ use crate::library::Usage;
 pub enum Action {
     /// Save this many seconds.
     Save(u64),
+    /// Start or stop a session.
+    Session,
     FavoriteLast(bool),
     OpenClips,
     OpenWindow,
     OpenLogs,
     Quit,
 }
+
+const START_SESSION: &str = "Record the whole session";
 
 #[derive(Default)]
 pub struct Mouse {
@@ -36,6 +40,7 @@ pub struct Tray {
     status: MenuItem,
     /// One for each clip length.
     save: Vec<(MenuItem, u64)>,
+    session: MenuItem,
     favorite: CheckMenuItem,
     storage: IconMenuItem,
     open_clips: MenuItem,
@@ -55,6 +60,7 @@ impl Tray {
                 .context("could not add an icon next to the clock")?,
             status: MenuItem::new("", false, None),
             save: Vec::new(),
+            session: MenuItem::new(START_SESSION, false, None),
             favorite: CheckMenuItem::new("Last clip is a favorite", false, false, None),
             storage: IconMenuItem::new("", false, None, None),
             open_clips: item("Open clips folder"),
@@ -84,7 +90,8 @@ impl Tray {
         let mut items: Vec<&dyn IsMenuItem> = vec![&self.window, &self.status, &first];
         items.extend(self.save.iter().map(|(item, _)| item as &dyn IsMenuItem));
         items.extend([
-            &self.favorite as &dyn IsMenuItem,
+            &self.session as &dyn IsMenuItem,
+            &self.favorite,
             &second,
             &self.storage,
             &self.open_clips,
@@ -117,6 +124,16 @@ impl Tray {
         for (item, _) in &self.save {
             item.set_enabled(allow);
         }
+    }
+
+    /// Whether a session can be started or stopped, and which of the two.
+    pub fn show_session(&self, allow: bool, running: bool) {
+        self.session.set_enabled(allow || running);
+        self.session.set_text(if running {
+            "Stop and save the session"
+        } else {
+            START_SESSION
+        });
     }
 
     pub fn show_usage(&self, usage: Option<&Usage>) -> anyhow::Result<()> {
@@ -173,6 +190,7 @@ impl Tray {
                 [
                     (&self.open_clips, Action::OpenClips),
                     (&self.window, Action::OpenWindow),
+                    (&self.session, Action::Session),
                     (&self.open_logs, Action::OpenLogs),
                     (&self.quit, Action::Quit),
                 ]

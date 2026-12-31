@@ -562,7 +562,10 @@ pub(crate) mod tests {
     fn the_microphone_can_have_keys() {
         let (mut window, fake) = window(false);
         click(&mut window, "Shortcuts");
-        click(&mut window, "Choose keys");
+        // The first one is for sessions.
+        let buttons: Vec<_> = window.get_all_by_label("Choose keys").collect();
+        buttons[1].click();
+        window.run_steps(4);
         window.key_press_modifiers(Modifiers::CTRL, Key::M);
         window.run_steps(4);
         click(&mut window, "Only record it while I hold the keys");

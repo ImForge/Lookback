@@ -119,7 +119,7 @@ fn store(packets: &mut Vec<lookback_buffer::Packet>, encoder: &dyn VideoEncoder,
         recording.parameter_sets = encoder.parameter_sets();
     }
     for packet in packets.drain(..) {
-        recording.buffer.push(packet);
+        recording.push(0, packet);
     }
 }
 

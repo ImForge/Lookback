@@ -10,13 +10,17 @@ use lookback_capture::Target;
 use lookback_config::Config;
 use lookback_detect::{Games, find_running};
 use lookback_recorder::Recorder;
+use lookback_storage::{LongClip, size_text};
 
 use crate::{
     autostart,
     files::Files,
     hotkeys::{Hotkeys, Purpose, wait_for_messages},
     library, notify,
-    session::{Microphone, Waiting, find_screen, save_clip, start},
+    session::{
+        Microphone, Waiting, find_screen, recover_sessions, save_clip, start, start_session,
+        stop_session,
+    },
     tray::{Action, Tray},
     window,
 };
@@ -37,6 +41,8 @@ struct Recording {
     recorder: Recorder,
     ended: Option<Instant>,
     waiting: Waiting,
+    /// What is being written to the disk.
+    session: Option<LongClip>,
 }
 
 pub fn run(files: Files) -> anyhow::Result<()> {
@@ -52,6 +58,7 @@ pub fn run(files: Files) -> anyhow::Result<()> {
             match action {
                 Action::Quit => {
                     watcher.save_waiting(true);
+                    watcher.end_session();
                     return Ok(());
                 }
                 action => watcher.act(action),
@@ -66,6 +73,7 @@ pub fn run(files: Files) -> anyhow::Result<()> {
         }
         watcher.save_waiting(false);
         watcher.follow_recording();
+        watcher.follow_session();
         if Instant::now() >= watcher.look_at {
             watcher.look_at = Instant::now() + LOOK_EVERY;
             watcher.follow_settings();
@@ -86,6 +94,9 @@ struct Watcher {
     tray: Tray,
     recording: Option<Recording>,
     microphone: Microphone,
+    /// Whether there should be a session, as soon as there is something to
+    /// record.
+    session_wanted: bool,
     look_at: Instant,
     /// The game that could not be recorded, to report that only once.
     failed: Option<String>,
@@ -103,6 +114,7 @@ impl Watcher {
             tray: Tray::new(&config.clip.lengths)?,
             recording: None,
             microphone: Microphone::new(&config),
+            session_wanted: config.session.automatic,
             look_at: Instant::now(),
             failed: None,
             black: None,
@@ -114,6 +126,7 @@ impl Watcher {
         watcher.show_usage();
         watcher.show_recording();
         watcher.start_with_windows();
+        watcher.recover_sessions();
         Ok(watcher)
     }
 
@@ -132,6 +145,10 @@ impl Watcher {
         let result = match action {
             Action::Save(seconds) => {
                 self.ask_to_save(seconds);
+                Ok(())
+            }
+            Action::Session => {
+                self.toggle_session();
                 Ok(())
             }
             Action::FavoriteLast(favorite) => {
@@ -154,7 +171,8 @@ impl Watcher {
     fn follow_keys(&mut self, purpose: Purpose, down: bool) {
         match purpose {
             Purpose::Save(seconds) if down => self.ask_to_save(seconds),
-            Purpose::Save(_) => {}
+            Purpose::Session if down => self.toggle_session(),
+            Purpose::Save(_) | Purpose::Session => {}
             Purpose::Microphone => {
                 let changed = self.microphone.follow(down, &self.config);
                 self.set_microphone();
@@ -199,6 +217,7 @@ impl Watcher {
     /// Forgets the last moments, after saving what was still asked for.
     fn end_recording(&mut self) {
         self.save_waiting(true);
+        self.end_session();
         self.recording = None;
         let settings = self.settings.clone();
         if let Err(error) = self.use_config(settings) {
@@ -280,6 +299,111 @@ impl Watcher {
             tracing::warn!(%error, "the window may show an old status");
         }
         self.tray.allow_saving(self.recording.is_some());
+        self.show_session();
+    }
+
+    fn show_session(&self) {
+        let recording = self.recording.as_ref();
+        self.tray.show_session(
+            recording.is_some_and(|r| r.ended.is_none()),
+            recording.is_some_and(|r| r.session.is_some()),
+        );
+    }
+
+    fn toggle_session(&mut self) {
+        let recording = self.recording.as_ref().filter(|r| r.ended.is_none());
+        let Some(recording) = recording else {
+            let text = "No game is being recorded right now.";
+            return self.problem("There is no session to record", text);
+        };
+        let running = recording.session.is_some();
+        self.session_wanted = !running;
+        if running {
+            self.end_session();
+        } else {
+            self.follow_session();
+        }
+    }
+
+    /// Starts a session if there should be one, and notices when it ended by
+    /// itself.
+    fn follow_session(&mut self) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        if recording.session.is_some() {
+            if !recording.recorder.is_session_running() {
+                self.session_wanted = false;
+                self.end_session();
+            }
+            return;
+        }
+        if !self.session_wanted || recording.ended.is_some() {
+            return;
+        }
+        match start_session(&mut recording.recorder, &self.config, &recording.game) {
+            // Try again in a moment.
+            Ok(None) => return,
+            Ok(Some(long)) => {
+                recording.session = Some(long);
+                let title = format!("Recording all of {}", recording.game);
+                let text = "It goes to the disk until you stop it or close the game.";
+                notify::quietly(&self.config.notifications, &title, text);
+            }
+            Err(error) => {
+                self.session_wanted = false;
+                self.problem("The session is not recorded", &format!("{error:#}"));
+            }
+        }
+        self.show_session();
+    }
+
+    /// Completes the file of the session, if there is one.
+    fn end_session(&mut self) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        let Some(long) = recording.session.take() else {
+            return;
+        };
+        match stop_session(&mut recording.recorder, &self.config, long) {
+            Ok((clip, why)) => {
+                let seconds = clip.details.as_ref().map_or(0.0, |d| d.length_seconds);
+                let (minutes, seconds) = (seconds as u64 / 60, seconds as u64 % 60);
+                let text = format!(
+                    "{minutes}:{seconds:02} long, {}. {}",
+                    size_text(clip.bytes),
+                    why.unwrap_or_default()
+                );
+                notify::saved(
+                    &self.config.notifications,
+                    &format!("Session saved: {}", recording.game),
+                    text.trim_end(),
+                    &clip.path,
+                );
+            }
+            Err(error) => self.problem("The session was not saved", &format!("{error:#}")),
+        }
+        self.show_usage();
+        self.show_session();
+    }
+
+    fn recover_sessions(&self) {
+        match recover_sessions(&self.config) {
+            Ok(clips) => {
+                for clip in clips {
+                    tracing::info!(path = %clip.path.display(), "repaired a session");
+                    let title = "A session was cut short, and is repaired";
+                    notify::saved(
+                        &self.config.notifications,
+                        title,
+                        "You find it with your clips.",
+                        &clip.path,
+                    );
+                }
+            }
+            Err(error) => tracing::warn!("could not look for old sessions: {error:#}"),
+        }
     }
 
     fn follow_recording(&mut self) {
@@ -316,6 +440,9 @@ impl Watcher {
             tracing::info!(game = recording.game, "closed, waiting for a game");
             recording.ended = Some(Instant::now());
             self.save_waiting(true);
+            self.end_session();
+            // The next game starts like the settings say.
+            self.session_wanted = self.settings.session.automatic;
         }
         self.show_recording();
     }
@@ -346,6 +473,7 @@ impl Watcher {
                     recorder,
                     ended: None,
                     waiting: Waiting::default(),
+                    session: None,
                 });
                 self.set_microphone();
                 self.show_recording();
@@ -382,6 +510,10 @@ impl Watcher {
         self.games = Games::load(&self.files.games)?;
         tracing::info!("using new settings");
         let general = config.general != self.settings.general;
+        let automatic = config.session.automatic;
+        if automatic != self.settings.session.automatic {
+            self.session_wanted = automatic;
+        }
         self.settings = config;
         if general {
             self.start_with_windows();

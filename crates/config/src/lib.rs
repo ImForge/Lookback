@@ -37,6 +37,7 @@ pub struct Config {
     pub storage: Storage,
     pub capture: Capture,
     pub clip: Clip,
+    pub session: Session,
     pub audio: Audio,
     pub notifications: Notifications,
     pub games: Games,
@@ -84,6 +85,14 @@ pub struct Clip {
 pub struct Length {
     pub seconds: u64,
     pub hotkey: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    /// Empty if there is none.
+    pub hotkey: String,
+    pub automatic: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -321,7 +330,7 @@ impl Config {
     pub fn hotkeys(&self) -> Vec<&str> {
         let lengths = self.clip.lengths.iter().map(|length| &length.hotkey);
         lengths
-            .chain([&self.audio.microphone_hotkey])
+            .chain([&self.session.hotkey, &self.audio.microphone_hotkey])
             .map(String::as_str)
             .filter(|keys| !keys.is_empty())
             .collect()

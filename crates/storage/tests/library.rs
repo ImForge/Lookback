@@ -125,3 +125,49 @@ fn renames_a_clip_with_its_details() {
     assert_eq!(clips[0], clip, "it keeps its time and its star");
     assert_eq!(clip.files().len(), 2);
 }
+
+const LARGE: Rules = Rules {
+    max_bytes: 200_000_000,
+    ..RULES
+};
+
+#[test]
+fn long_recordings_become_clips_when_they_are_complete() {
+    let (folder, library) = open(LARGE);
+    save(&library, "a", 1, 1000).unwrap();
+    let long = library.start_long("a", details(2)).unwrap();
+    assert_eq!(long.max_bytes, 200_000_000 - 1000);
+    fs::write(long.unfinished(), vec![0; 500]).unwrap();
+    assert_eq!(library.clips().unwrap().len(), 1, "it is not a clip yet");
+    // A clip that is saved meanwhile keeps its hands off it.
+    save(&library, "a", 3, 10).unwrap();
+
+    let (clip, warn) = library.finish_long(long, 90.0).unwrap();
+    assert_eq!(clip.path, folder.path().join("Test/a (2).mp4"));
+    assert_eq!(clip.details.unwrap().length_seconds, 90.0);
+    assert!(!warn);
+    assert_eq!(library.clips().unwrap().len(), 3);
+}
+
+#[test]
+fn long_recordings_need_some_room() {
+    let (_folder, library) = open(RULES);
+    let refused = library.start_long("a", details(1));
+    assert!(matches!(refused, Err(Error::Refused(_))));
+}
+
+#[test]
+fn long_recordings_are_found_again_after_a_crash() {
+    let (folder, library) = open(LARGE);
+    let long = library.start_long("a", details(1)).unwrap();
+    fs::write(long.unfinished(), [0; 500]).unwrap();
+    let broken = library.start_long("b", details(2)).unwrap();
+    fs::write(broken.unfinished(), [0; 10]).unwrap();
+    let repair = |path: &Path| (fs::metadata(path).unwrap().len() > 100).then_some(12.0);
+    let clips = library.recover_long(repair).unwrap();
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].path, folder.path().join("Test/a.mp4"));
+    assert_eq!(library.clips().unwrap().len(), 1);
+    library.drop_long(&broken);
+    assert_eq!(names(&folder), ["a.json", "a.mp4"]);
+}
