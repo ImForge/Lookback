@@ -6,7 +6,7 @@ Lookback keeps the last few seconds of your game in memory and saves them as an 
 
 ![The Lookback window with example clips](docs/clips.png)
 
-- **Light:** about 0.5% of the processor and 57 MB of memory while it recorded a small test window at 60 frames per second. [All numbers, and what they leave out](BENCHMARKS.md).
+- **Light:** about 0.5% of the processor and 57 MB of memory in a test that recorded a small window at 60 frames per second and kept the last 10 seconds. [All numbers, and what they leave out](BENCHMARKS.md).
 - **Private:** no account, no cloud, no uploads. Clips are normal MP4 files on your own disk.
 - **Automatic:** it notices when a known game opens, and stops when it closes.
 - **Safe for your clips:** it never deletes anything unless you allow it.
