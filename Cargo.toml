@@ -12,6 +12,7 @@ authors = ["ImForge"]
 repository = "https://github.com/ImForge/Lookback"
 
 [workspace.dependencies]
+lookback-audio = { path = "crates/audio" }
 lookback-buffer = { path = "crates/buffer" }
 lookback-capture = { path = "crates/capture" }
 lookback-encode = { path = "crates/encode" }

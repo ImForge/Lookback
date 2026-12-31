@@ -42,6 +42,12 @@ pub struct Options {
     /// Leave the mouse cursor out of the video
     #[arg(long)]
     no_cursor: bool,
+    /// Do not record the sound that plays on the PC
+    #[arg(long)]
+    no_sound: bool,
+    /// Also record the microphone, as a second sound track
+    #[arg(long)]
+    mic: bool,
 }
 
 pub fn run(options: Options) -> anyhow::Result<()> {
@@ -72,6 +78,8 @@ pub fn run(options: Options) -> anyhow::Result<()> {
             fps: options.fps,
             bits_per_second: options.bitrate * 1_000_000,
             cursor: !options.no_cursor,
+            pc_sound: !options.no_sound,
+            microphone: options.mic,
         },
     )?;
     println!(

@@ -123,6 +123,8 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         fps: FPS,
         bits_per_second: 4_000_000,
         cursor: false,
+        pc_sound: true,
+        microphone: true,
     };
     let recorder = Recorder::start(&window, settings).unwrap();
 

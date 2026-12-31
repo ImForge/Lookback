@@ -12,6 +12,7 @@ repository.workspace = true
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
+lookback-audio.workspace = true
 lookback-buffer.workspace = true
 lookback-capture.workspace = true
 lookback-encode.workspace = true

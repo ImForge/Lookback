@@ -1,6 +1,6 @@
 [package]
 name = "lookback-encode"
-description = "Compresses captured frames to H.264 on the graphics card"
+description = "Compresses captured frames to H.264 and sound to AAC"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

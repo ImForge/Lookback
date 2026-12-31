@@ -1,0 +1,167 @@
+use std::time::Duration;
+
+use windows::Win32::{
+    Media::Audio::*,
+    System::{
+        Com::{CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUsage, CoTaskMemFree},
+        Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+    },
+};
+use windows::core::Result;
+
+use crate::{CHANNELS, SAMPLE_RATE};
+
+/// How much sound Windows keeps for us, in units of 100 nanoseconds (200 ms).
+/// We only miss something if we fall this far behind.
+const BUFFER_LENGTH: i64 = 2_000_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Everything that plays on the default speakers or headphones.
+    PcSound,
+    /// The default microphone.
+    Microphone,
+}
+
+/// The time since the PC started, on the clock that Windows also uses to say
+/// when a piece of sound was heard.
+pub fn system_time() -> Duration {
+    let (mut count, mut per_second) = (0, 1);
+    // SAFETY: both pointers are valid. These calls cannot fail on any Windows
+    // version that Lookback supports.
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut count);
+        let _ = QueryPerformanceFrequency(&mut per_second);
+    }
+    Duration::from_nanos((count as u128 * 1_000_000_000 / per_second as u128) as u64)
+}
+
+/// A running recording of one sound device.
+pub struct Capture {
+    source: Source,
+    device_id: String,
+    client: IAudioClient,
+    reader: IAudioCaptureClient,
+}
+
+impl Capture {
+    /// Starts recording the device that is the default right now.
+    pub fn start(source: Source) -> Result<Self> {
+        let format = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_PCM as u16,
+            nChannels: CHANNELS as u16,
+            nSamplesPerSec: SAMPLE_RATE,
+            nAvgBytesPerSec: SAMPLE_RATE * CHANNELS as u32 * 2,
+            nBlockAlign: CHANNELS as u16 * 2,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        // Let Windows convert from whatever format the device uses.
+        let mut flags =
+            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        if source == Source::PcSound {
+            // "Loopback" records what a speaker plays.
+            flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+        }
+
+        // SAFETY: `format` lives for the whole call, and the client is set up
+        // before anything else is asked of it.
+        unsafe {
+            CoIncrementMTAUsage()?;
+            let device = default_device(source)?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+            client.Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                flags,
+                BUFFER_LENGTH,
+                0,
+                &format,
+                None,
+            )?;
+            let reader = client.GetService()?;
+            client.Start()?;
+            Ok(Self {
+                source,
+                device_id: device_id(&device)?,
+                client,
+                reader,
+            })
+        }
+    }
+
+    /// Passes on every piece of sound that has arrived, with the
+    /// [`system_time`] at which it was heard. This never waits.
+    ///
+    /// Fails when the device is unplugged. Start a new capture after that.
+    pub fn read(&mut self, mut use_sound: impl FnMut(Duration, &[i16])) -> Result<()> {
+        // SAFETY: Windows lends us `frames` frames in the format we asked for,
+        // until the matching ReleaseBuffer.
+        unsafe {
+            while self.reader.GetNextPacketSize()? > 0 {
+                let mut data = std::ptr::null_mut();
+                let (mut frames, mut flags, mut heard_at) = (0, 0, 0);
+                self.reader.GetBuffer(
+                    &mut data,
+                    &mut frames,
+                    &mut flags,
+                    None,
+                    Some(&mut heard_at),
+                )?;
+                let has = |flag: _AUDCLNT_BUFFERFLAGS| flags & flag.0 as u32 != 0;
+                // Skipped silence is filled in again by the timeline. Sound
+                // with a broken time could end up anywhere, so skip that too.
+                if frames > 0
+                    && !has(AUDCLNT_BUFFERFLAGS_SILENT)
+                    && !has(AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR)
+                {
+                    let samples =
+                        std::slice::from_raw_parts(data.cast::<i16>(), frames as usize * CHANNELS);
+                    use_sound(Duration::from_nanos(heard_at * 100), samples);
+                }
+                self.reader.ReleaseBuffer(frames)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the person has since switched to another device, for example by
+    /// plugging in headphones.
+    pub fn is_outdated(&self) -> bool {
+        // SAFETY: COM was started in `start`.
+        let current = unsafe { default_device(self.source).and_then(|d| device_id(&d)) };
+        current.is_ok_and(|id| id != self.device_id)
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        // SAFETY: plain call on a valid object.
+        let _ = unsafe { self.client.Stop() };
+    }
+}
+
+/// # Safety
+/// COM must be running.
+unsafe fn default_device(source: Source) -> Result<IMMDevice> {
+    let flow = match source {
+        Source::PcSound => eRender,
+        Source::Microphone => eCapture,
+    };
+    // SAFETY: the caller started COM.
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        devices.GetDefaultAudioEndpoint(flow, eConsole)
+    }
+}
+
+/// # Safety
+/// COM must be running.
+unsafe fn device_id(device: &IMMDevice) -> Result<String> {
+    // SAFETY: Windows returns a zero terminated string that we must free.
+    unsafe {
+        let id = device.GetId()?;
+        let text = String::from_utf16_lossy(id.as_wide());
+        CoTaskMemFree(Some(id.0.cast()));
+        Ok(text)
+    }
+}

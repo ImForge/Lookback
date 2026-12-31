@@ -1,4 +1,4 @@
-//! Compresses captured frames to H.264.
+//! Compresses captured frames to H.264, and sound to AAC.
 //!
 //! The rest of the app only knows the [`VideoEncoder`] trait. The one
 //! implementation today is [`MediaFoundation`], which is part of Windows. It
@@ -13,12 +13,15 @@ use std::time::Duration;
 use lookback_buffer::Packet;
 use lookback_capture::GpuFrame;
 
-pub use win::MediaFoundation;
+pub use win::{AacEncoder, MediaFoundation, SAMPLES_PER_BLOCK};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("this PC has no working H.264 encoder")]
     NoEncoder,
+
+    #[error("Windows has no AAC encoder; Windows N needs the Media Feature Pack")]
+    NoAudioEncoder,
 
     #[error("the encoder stopped responding")]
     Stuck,

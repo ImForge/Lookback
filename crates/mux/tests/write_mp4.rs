@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use lookback_buffer::Packet;
-use lookback_mux::{Error, VideoInfo, write_mp4};
+use lookback_mux::{Audio, Error, Video, write_mp4};
 
-const INFO: VideoInfo = VideoInfo {
+const VIDEO: Video = Video {
+    packets: &[],
     width: 64,
     height: 48,
     frame_duration: Duration::from_millis(20),
@@ -48,8 +49,12 @@ fn index_describes_the_frames() {
         packet(520, &[0x41, 3]),
         packet(560, &[0x65, 4]),
     ];
+    let video = Video {
+        packets: &packets,
+        ..VIDEO
+    };
     let mut file = Vec::new();
-    write_mp4(&mut file, INFO, &packets).unwrap();
+    write_mp4(&mut file, video, &[]).unwrap();
 
     let table = find(&file, &["moov", "trak", "mdia", "minf", "stbl"]);
     // Durations are in 1/90000 s: 20 ms, then 40 ms, then the 20 ms default.
@@ -66,21 +71,68 @@ fn index_describes_the_frames() {
 }
 
 #[test]
-fn refuses_clips_that_could_not_play() {
-    let write = |info, packets: &[Packet]| write_mp4(&mut Vec::new(), info, packets);
-    let keyframe = packet(0, &[0x65, 1]);
-    let bare = VideoInfo {
-        parameter_sets: &[],
-        ..INFO
+fn sound_is_lined_up_and_mixed_in() {
+    // Two seconds of video from 1.0 s, with one frame per second.
+    let frames = [packet(1000, &[0x65, 1]), packet(2000, &[0x65, 2])];
+    let video = Video {
+        packets: &frames,
+        frame_duration: Duration::from_secs(1),
+        ..VIDEO
     };
+    // Sound from 0.99 s, in blocks of 1024 frames at 48000 per second.
+    let sound: Vec<Packet> = (0..100)
+        .map(|n| Packet {
+            data: [n as u8].into(),
+            time: Duration::from_millis(990) + Duration::from_secs(1024 * n) / 48_000,
+            keyframe: true,
+        })
+        .collect();
+    let audio = Audio {
+        packets: &sound,
+        name: "PC sound",
+        encoder_delay: 1000,
+    };
+    let mut file = Vec::new();
+    write_mp4(&mut file, video, &[audio]).unwrap();
 
-    assert!(matches!(write(INFO, &[]), Err(Error::Empty)));
-    assert!(matches!(
-        write(INFO, &[packet(0, &[0x41, 1])]),
-        Err(Error::NoKeyframe)
-    ));
-    assert!(matches!(
-        write(bare, &[keyframe]),
-        Err(Error::NoParameterSets)
-    ));
+    // Skip the first track to get to the sound.
+    let tracks = &find(&file, &["moov"])[108..];
+    let first = u32::from_be_bytes(tracks[..4].try_into().unwrap()) as usize;
+    let track = find(&tracks[first..], &["trak"]);
+
+    // Skips 10 ms (480 frames) and the encoder's delay, then plays 2 s.
+    let edit = numbers(find(track, &["edts", "elst"]));
+    assert_eq!(edit, [0, 1, 2000, 480 + 1000, 0x1_0000]);
+
+    let table = find(track, &["mdia", "minf", "stbl"]);
+    assert_eq!(numbers(find(table, &["stts"])), [0, 1, 100, 1024]);
+    // Block 47 is the first to start in the second second, block 94 in the
+    // third: 47 blocks, 47 blocks, 6 blocks.
+    assert_eq!(numbers(find(table, &["stsc"])), [0, 2, 1, 47, 1, 3, 6, 1]);
+
+    // In the file: frame 1, sound, frame 2, sound, the rest of the sound.
+    let data = find(&file, &["mdat"]);
+    assert_eq!(data[..7], [0, 0, 0, 2, 0x65, 1, 0]);
+    assert_eq!(data[6 + 47..][..7], [0, 0, 0, 2, 0x65, 2, 47]);
+    assert_eq!(data.len(), 12 + 100);
+}
+
+#[test]
+fn refuses_clips_that_could_not_play() {
+    let write = |video| write_mp4(&mut Vec::new(), video, &[]);
+    let keyframe = [packet(0, &[0x65, 1])];
+    let other = [packet(0, &[0x41, 1])];
+
+    assert!(matches!(write(VIDEO), Err(Error::Empty)));
+    let video = Video {
+        packets: &other,
+        ..VIDEO
+    };
+    assert!(matches!(write(video), Err(Error::NoKeyframe)));
+    let video = Video {
+        packets: &keyframe,
+        parameter_sets: &[],
+        ..VIDEO
+    };
+    assert!(matches!(write(video), Err(Error::NoParameterSets)));
 }

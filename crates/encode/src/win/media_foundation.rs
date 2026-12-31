@@ -5,16 +5,14 @@ use lookback_capture::{Gpu, GpuFrame};
 use windows::{
     Win32::{
         Media::MediaFoundation::*,
-        System::{
-            Com::{CoIncrementMTAUsage, CoTaskMemFree},
-            Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_UI4},
-        },
+        System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL, VT_UI4},
     },
     core::{GUID, Interface},
 };
 
 use super::{
     input::Input,
+    runtime::{Runtime, find_encoders},
     transform::{Transform, to_ticks},
 };
 use crate::{Error, Result, VideoEncoder, VideoSettings};
@@ -33,11 +31,15 @@ impl MediaFoundation {
     /// Tries the graphics card's encoders first, then the software one.
     pub fn new(gpu: &Gpu, settings: VideoSettings) -> Result<Self> {
         let _runtime = Runtime::start()?;
+        let output = MFT_REGISTER_TYPE_INFO {
+            guidMajorType: MFMediaType_Video,
+            guidSubtype: MFVideoFormat_H264,
+        };
         for (flags, hardware) in [
             (MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, true),
             (MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, false),
         ] {
-            for candidate in find_encoders(flags)? {
+            for candidate in find_encoders(MFT_CATEGORY_VIDEO_ENCODER, flags, output)? {
                 let name = friendly_name(&candidate);
                 match Self::open(gpu, settings, &candidate, name.clone(), hardware) {
                     Ok(encoder) => {
@@ -139,54 +141,6 @@ impl VideoEncoder for MediaFoundation {
 
     fn parameter_sets(&self) -> Vec<u8> {
         self.transform.parameter_sets()
-    }
-}
-
-/// Keeps Media Foundation running. Windows counts starts and stops.
-struct Runtime;
-
-impl Runtime {
-    fn start() -> Result<Self> {
-        // SAFETY: both calls may be made at any time, from any thread. The
-        // first lets every thread use COM, which encoders are built on.
-        unsafe {
-            CoIncrementMTAUsage()?;
-            MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
-        }
-        Ok(Self)
-    }
-}
-
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        // SAFETY: matches the MFStartup in `start`.
-        let _ = unsafe { MFShutdown() };
-    }
-}
-
-fn find_encoders(flags: MFT_ENUM_FLAG) -> Result<Vec<IMFActivate>> {
-    let output = MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_H264,
-    };
-    let mut list = std::ptr::null_mut();
-    let mut count = 0;
-    // SAFETY: Windows returns an array of `count` objects. Each one is moved
-    // out once, and then the array itself is freed as the API asks.
-    unsafe {
-        MFTEnumEx(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            flags,
-            None,
-            Some(&output),
-            &mut list,
-            &mut count,
-        )?;
-        let encoders = (0..count as usize)
-            .filter_map(|i| list.add(i).read())
-            .collect();
-        CoTaskMemFree(Some(list.cast()));
-        Ok(encoders)
     }
 }
 

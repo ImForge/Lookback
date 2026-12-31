@@ -1,20 +1,22 @@
-//! Keeps the most recent seconds of encoded video in memory.
+//! Keeps the most recent seconds of encoded video or sound in memory.
 //!
 //! Compressed video is mostly made of small "what changed" frames. Only a
 //! *keyframe* holds a complete picture, so a clip has to start on one or the
 //! player has nothing to apply the changes to. This buffer therefore stores
 //! and throws away packets in groups, each starting with a keyframe.
+//!
+//! Every packet of sound can start a clip, so there each one is a keyframe.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-/// One encoded video frame.
+/// One encoded video frame, or one encoded block of sound.
 ///
 /// Cloning is cheap: the bytes are shared, not copied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
-    /// The H.264 bytes, with a start code before each unit ("Annex B").
+    /// H.264 with a start code before each unit ("Annex B"), or plain AAC.
     pub data: Arc<[u8]>,
-    /// When the frame is shown, counted from the start of the recording.
+    /// When it is shown or heard, counted from the start of the recording.
     pub time: Duration,
     pub keyframe: bool,
 }
@@ -70,10 +72,16 @@ impl RingBuffer {
         let Some(newest) = self.groups.back().and_then(|group| group.last()) else {
             return Vec::new();
         };
+        self.clip_from(newest.time.saturating_sub(length))
+    }
+
+    /// The packets from `time` until now, starting on the last keyframe that
+    /// is not later than `time`. Used to cut sound to match a video clip.
+    pub fn clip_from(&self, time: Duration) -> Vec<Packet> {
         let start = self
             .groups
             .iter()
-            .rposition(|group| newest.time.saturating_sub(group[0].time) >= length)
+            .rposition(|group| group[0].time <= time)
             .unwrap_or(0);
         self.groups.range(start..).flatten().cloned().collect()
     }
@@ -127,6 +135,9 @@ mod tests {
         (0..=80).for_each(|n| buffer.push(packet(n)));
         let clip = buffer.clip(Duration::from_secs(2));
         assert_eq!(clip[0].time, Duration::from_secs(6));
+
+        let clip = buffer.clip_from(Duration::from_millis(7900));
+        assert_eq!(clip[0].time, Duration::from_secs(7));
     }
 
     #[test]

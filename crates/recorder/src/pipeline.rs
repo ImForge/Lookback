@@ -1,13 +1,12 @@
 use std::{
     sync::{atomic::Ordering, mpsc::Sender},
-    thread,
     time::{Duration, Instant},
 };
 
 use lookback_capture::{CaptureOptions, CaptureSession, Gpu, WindowInfo};
 use lookback_encode::{MediaFoundation, VideoEncoder, VideoSettings};
 
-use crate::{Result, Settings, Shared};
+use crate::{Result, Settings, Shared, clock::Clock};
 
 /// How long to wait for the window's first picture.
 const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(3);
@@ -22,6 +21,7 @@ const REPORT_EVERY: Duration = Duration::from_secs(10);
 pub fn run(
     window: &WindowInfo,
     settings: Settings,
+    clock: Clock,
     shared: &Shared,
     ready: Sender<()>,
 ) -> Result<()> {
@@ -53,13 +53,12 @@ pub fn run(
     // Windows only sends a picture when the window changes, but a video should
     // have a steady frame rate. So follow a clock, and when nothing changed,
     // encode the last picture again. That costs almost nothing.
-    let start = Instant::now();
-    let mut number = 0;
+    let mut number = frames_due(clock.now(), settings.fps);
     let mut packets = Vec::new();
-    let mut stats = Stats::new(start);
+    let mut stats = Stats::new(Instant::now());
     while !shared.stop.load(Ordering::Relaxed) && !session.is_closed() {
         let time = frame_time(number, settings.fps);
-        thread::sleep((start + time).saturating_duration_since(Instant::now()));
+        clock.sleep_until(time);
 
         if let Some(newer) = session.latest_frame()? {
             frame = newer;
@@ -70,7 +69,7 @@ pub fn run(
         store(&mut packets, encoder.as_ref(), shared);
 
         // When running late, skip frames instead of falling further behind.
-        let due = frames_due(start.elapsed(), settings.fps);
+        let due = frames_due(clock.now(), settings.fps);
         stats.skipped += due.saturating_sub(number + 1);
         number = due.max(number + 1);
         stats.report(shared);

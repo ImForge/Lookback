@@ -322,6 +322,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lookback-audio"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "lookback-buffer"
 version = "0.1.0"
 
@@ -357,6 +364,7 @@ dependencies = [
 name = "lookback-recorder"
 version = "0.1.0"
 dependencies = [
+ "lookback-audio",
  "lookback-buffer",
  "lookback-capture",
  "lookback-encode",
