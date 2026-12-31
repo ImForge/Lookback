@@ -584,8 +584,12 @@ fn google_and_microsoft_answer() {
         let kept = Kept(Arc::new(Mutex::new(Some("no key".to_owned()))));
         let mut account = Account::new(Service::new(cloud, "nobody", None), kept);
         let result = upload(&mut account);
-        println!("{result:?}");
-        // They do not know this program, and say so.
-        assert!(matches!(result, Err(Error::Refused(_))), "{result:?}");
+        // Google looks at the program first, and Microsoft at the key. Both
+        // are wrong here, and each service says so.
+        let answered = match cloud {
+            Cloud::GoogleDrive => matches!(result, Err(Error::Refused(_))),
+            Cloud::OneDrive => result == Err(Error::SignInNeeded),
+        };
+        assert!(answered, "{cloud:?}: {result:?}");
     }
 }
