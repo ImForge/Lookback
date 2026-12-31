@@ -8,8 +8,8 @@ use std::{
 
 use anyhow::{Context, bail};
 use lookback_capture::{Screen, Target, list_screens};
-use lookback_config::{Config, talk_key};
-use lookback_recorder::{Recorder, Settings};
+use lookback_config::{self as config, Config, talk_key};
+use lookback_recorder::{Record, Recorder, Settings, Talk, Voice};
 use lookback_storage::{Clip, Details, LongClip};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -28,7 +28,8 @@ pub fn start(target: &Target, config: &Config) -> lookback_recorder::Result<Reco
             pc_sound: config.audio.pc_sound,
             microphone: config.audio.microphone,
             microphone_name: config.audio.microphone_name.clone(),
-            talk_keys: talk_keys(config),
+            voice: voice(config),
+            reduce_noise: config.audio.reduce_noise,
             voice_chat: config.audio.voice_chat,
         },
     )
@@ -86,11 +87,34 @@ impl Microphone {
     }
 }
 
-/// The keys that must be held, if the person chose that.
-pub fn talk_keys(config: &Config) -> Vec<u16> {
+/// When the microphone is recorded, and on which tracks.
+pub fn voice(config: &Config) -> Voice {
     let audio = &config.audio;
-    let keys = audio.talk_keys.iter().filter(|_| audio.push_to_talk);
-    keys.filter_map(|key| talk_key(key)).collect()
+    let talk = |how, names: &[String]| {
+        let keys = names.iter().filter_map(|name| talk_key(name)).collect();
+        match how {
+            config::Talk::Always => Talk::Always,
+            config::Talk::Hold => Talk::Hold(keys),
+            config::Talk::Toggle => Talk::Toggle(keys),
+            config::Talk::Mute => Talk::Mute(keys),
+        }
+    };
+    if audio.split_microphone {
+        Voice::Apart {
+            game: talk(audio.game_talk, &audio.talk_keys),
+            chat: talk(audio.chat_talk, &audio.chat_talk_keys),
+            record: match audio.split_record {
+                config::Record::Both => Record::Both,
+                config::Record::Game => Record::Game,
+                config::Record::Chat => Record::Chat,
+            },
+            overlap: audio.split_overlap,
+        }
+    } else if audio.push_to_talk {
+        Voice::Together(talk(config::Talk::Hold, &audio.talk_keys))
+    } else {
+        Voice::Together(Talk::Always)
+    }
 }
 
 /// Such as `Screen 1 (1920 x 1080)`, where `i` starts at zero.
@@ -277,8 +301,17 @@ mod tests {
         assert_eq!(microphone.follow(false), None);
         assert_eq!(microphone.volume(&config), 0);
 
-        assert!(talk_keys(&config).is_empty());
+        assert_eq!(voice(&config), Voice::Together(Talk::Always));
         config.audio.push_to_talk = true;
-        assert_eq!(talk_keys(&config), [0x56]);
+        assert_eq!(voice(&config), Voice::Together(Talk::Hold(vec![0x56])));
+        config.audio.split_microphone = true;
+        config.audio.talk_keys = vec!["Mouse button 4".into(), "Mouse button 5".into()];
+        let split = Voice::Apart {
+            game: Talk::Hold(vec![0x05, 0x06]),
+            chat: Talk::Always,
+            record: Record::Both,
+            overlap: false,
+        };
+        assert_eq!(voice(&config), split);
     }
 }

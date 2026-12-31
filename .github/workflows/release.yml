@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp target/release/lookback.exe dist/
+          cp target/release/lookback.exe THIRD-PARTY.txt dist/
           cd dist
           sha256sum --text lookback.exe | tee lookback.exe.sha256
           ls -l

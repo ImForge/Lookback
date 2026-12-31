@@ -11,6 +11,9 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+nnnoiseless.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Devices_FunctionDiscovery",

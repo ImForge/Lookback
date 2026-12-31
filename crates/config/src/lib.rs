@@ -113,7 +113,36 @@ pub struct Audio {
     pub push_to_talk: bool,
     /// Names that [`talk_key`] knows.
     pub talk_keys: Vec<String>,
+    /// Record what is said in the game and in voice chat on two tracks. This
+    /// takes the place of `push_to_talk`.
+    pub split_microphone: bool,
+    pub split_record: Record,
+    pub game_talk: Talk,
+    pub chat_talk: Talk,
+    /// The keys for `chat_talk`. The game has `talk_keys`.
+    pub chat_talk_keys: Vec<String>,
+    pub split_overlap: bool,
+    pub reduce_noise: bool,
     pub voice_chat: bool,
+}
+
+/// When a program hears the microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Talk {
+    Always,
+    Hold,
+    Toggle,
+    Mute,
+}
+
+/// Which voice to record when it is split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Record {
+    Both,
+    Game,
+    Chat,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -350,6 +379,13 @@ impl Config {
                 self.audio.talk_keys.iter().all(|k| talk_key(k).is_some()),
                 "talk_keys has a key that Lookback does not know",
             ),
+            (
+                self.audio
+                    .chat_talk_keys
+                    .iter()
+                    .all(|k| talk_key(k).is_some()),
+                "chat_talk_keys has a key that Lookback does not know",
+            ),
         ] {
             if !valid {
                 return Err(problem.to_owned());
@@ -466,6 +502,7 @@ mod tests {
         let mut config = Config::load(&path).unwrap();
         config.clip.lengths[0].seconds = 45;
         config.notifications.sound = false;
+        config.audio.chat_talk = Talk::Mute;
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
         let comments = |text: &str| text.lines().filter(|l| l.starts_with('#')).count();
@@ -522,6 +559,8 @@ mod tests {
                 "used twice",
             ),
             ("[capture]\nfps = \"fast\"", "fps"),
+            ("[audio]\nchat_talk = 'shout'", "shout"),
+            ("[audio]\nchat_talk_keys = ['shout']", "chat_talk_keys has"),
             ("[clips]\nseconds = 60", "clips"),
             ("[storage]\nmax_storage_gb = nan", "max_storage_gb must be"),
             ("clip = 5", "clip"),

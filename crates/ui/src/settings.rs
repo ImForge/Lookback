@@ -6,7 +6,7 @@ use eframe::egui::{
     Align, Align2, Area, Button, CollapsingHeader, ComboBox, DragValue, Frame, Id, Layout, Order,
     Role, Sense, Slider, SliderClamping, TextEdit, Ui, WidgetInfo,
 };
-use lookback_config::{Audio, Capture, Config, Length, Profile};
+use lookback_config::{Audio, Capture, Config, Length, Profile, Record, Talk};
 
 use crate::{
     System,
@@ -30,6 +30,13 @@ const SAVE_AFTER: f64 = 0.4;
 /// How long to show that they were.
 const SHOW_SAVED: f64 = 6.0;
 
+/// Where people talk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Game,
+    Chat,
+}
+
 /// What new keys are for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeysFor {
@@ -38,7 +45,7 @@ enum KeysFor {
     Session,
     Microphone,
     /// The place in the list of keys to talk with. One past its end adds one.
-    Talk(usize),
+    Talk(Place, usize),
 }
 
 pub struct Settings {
@@ -217,14 +224,17 @@ impl Settings {
             return;
         };
         let pressed = match purpose {
-            KeysFor::Talk(_) => ui.input(keys::pressed_to_talk),
+            KeysFor::Talk(..) => ui.input(keys::pressed_to_talk),
             _ => ui.input(keys::pressed),
         };
         match pressed {
             Some(Pressed::Hotkey(keys)) => {
                 let place = match purpose {
-                    KeysFor::Talk(i) => {
-                        let list = &mut self.config.audio.talk_keys;
+                    KeysFor::Talk(place, i) => {
+                        let list = match place {
+                            Place::Game => &mut self.config.audio.talk_keys,
+                            Place::Chat => &mut self.config.audio.chat_talk_keys,
+                        };
                         self.choosing_keys = None;
                         if list.contains(&keys) {
                             return;
@@ -470,6 +480,14 @@ impl Settings {
                 .labelled_by(label);
             });
             line(ui);
+            theme::switch(
+                ui,
+                &mut audio.reduce_noise,
+                "Reduce noise",
+                "Takes fans, keyboards and other noise out of your voice in clips. Leave it off \
+                 to record singing or music.",
+            );
+            line(ui);
             try_microphone(ui, &mut self.trying, audio, system);
         });
         if audio.microphone {
@@ -630,47 +648,152 @@ fn choose_microphone(ui: &mut Ui, name: &mut String, system: &dyn System) {
     });
 }
 
-/// Whether the microphone is always recorded, or only with a key.
+/// Whether the microphone is always recorded, only with a key, or on two tracks.
 fn choose_when(ui: &mut Ui, choosing: &mut Option<KeysFor>, audio: &mut Audio) {
-    let hold = &mut audio.push_to_talk;
-    if theme::choice(ui, !*hold, "Record it all the time", "") {
-        *hold = false;
-    }
+    let (split, hold) = (audio.split_microphone, audio.push_to_talk);
+    let mut choose = |ui: &mut Ui, wanted: (bool, bool), name, about| {
+        // While it is split, it does not matter whether a key is needed.
+        let chosen = wanted == (split, hold && !split);
+        if theme::choice(ui, chosen, name, about) {
+            (audio.split_microphone, audio.push_to_talk) = wanted;
+            *choosing = None;
+        }
+    };
+    choose(ui, (false, false), "Record it all the time", "");
     line(ui);
     let about = "Your voice is in the clip exactly when you talk in the game.";
-    if theme::choice(ui, *hold, "Record it only while I hold my talk key", about) {
-        *hold = true;
-    }
-    if !*hold {
-        return;
-    }
+    let name = "Record it only while I hold my talk key";
+    choose(ui, (false, true), name, about);
     line(ui);
-    let mut remove = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label("My talk keys");
-        let removable = audio.talk_keys.len() > 1;
-        for (i, key) in audio.talk_keys.iter().enumerate() {
-            keys_button(ui, choosing, KeysFor::Talk(i), key);
-            if removable && ui.small_button("Remove").clicked() {
-                remove = Some(i);
-            }
-        }
-        let next = KeysFor::Talk(audio.talk_keys.len());
-        if *choosing == Some(next) {
-            keys_button(ui, choosing, next, "");
-        } else if ui.button("Add another key").clicked() {
-            *choosing = Some(next);
-        }
-    });
-    if let Some(i) = remove {
-        audio.talk_keys.remove(i);
-        *choosing = None;
+    let about = "What you say to your team and what you say to your friends, for example in \
+                 Discord, get a sound track each.";
+    let name = "Split it: my game and voice chat apart";
+    choose(ui, (true, false), name, about);
+    if audio.split_microphone {
+        line(ui);
+        split_voice(ui, choosing, audio);
+    } else if audio.push_to_talk {
+        line(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("My talk keys");
+            talk_keys(ui, choosing, Place::Game, &mut audio.talk_keys);
+        });
+    } else {
+        return;
     }
     note(
         ui,
         "Choose the same keys as in your game. They keep working there: Lookback only looks \
          whether you hold them. Mouse buttons work too.",
     );
+}
+
+/// How to tell apart what is said in the game and in voice chat.
+fn split_voice(ui: &mut Ui, choosing: &mut Option<KeysFor>, audio: &mut Audio) {
+    row(ui, "Record", "", |ui, label| {
+        let name = |record| match record {
+            Record::Both => "Both, on two tracks",
+            Record::Game => "Only my voice in the game",
+            Record::Chat => "Only my voice in voice chat",
+        };
+        ComboBox::from_id_salt("split record")
+            .width(240.0)
+            .selected_text(name(audio.split_record))
+            .show_ui(ui, |ui| {
+                for record in [Record::Both, Record::Game, Record::Chat] {
+                    ui.selectable_value(&mut audio.split_record, record, name(record));
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+    for (place, name, talk, keys) in [
+        (
+            Place::Game,
+            "My game hears me",
+            &mut audio.game_talk,
+            &mut audio.talk_keys,
+        ),
+        (
+            Place::Chat,
+            "Voice chat hears me",
+            &mut audio.chat_talk,
+            &mut audio.chat_talk_keys,
+        ),
+    ] {
+        line(ui);
+        choose_talk(ui, name, talk);
+        if *talk == Talk::Always {
+            continue;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Keys");
+            talk_keys(ui, choosing, place, keys);
+        });
+        if keys.is_empty() {
+            let text = "Choose a key. Until then, this counts as all the time.";
+            ui.colored_label(AMBER, text);
+        }
+        if matches!(talk, Talk::Toggle | Talk::Mute) {
+            note(
+                ui,
+                "Lookback counts from when it starts to record. If you pressed the key before \
+                 that, press it once more so that both agree.",
+            );
+        }
+    }
+    line(ui);
+    theme::switch(
+        ui,
+        &mut audio.split_overlap,
+        "Keep what both heard on both tracks",
+        "If voice chat is always open, your friends also hear you talk to your team. Off: while \
+         you hold the key for one, your voice is only on that track.",
+    );
+    line(ui);
+}
+
+fn choose_talk(ui: &mut Ui, about: &str, talk: &mut Talk) {
+    let name = |talk| match talk {
+        Talk::Always => "All the time",
+        Talk::Hold => "While I hold a key",
+        Talk::Toggle => "After I press a key, until I press it again",
+        Talk::Mute => "Until I press a key to mute, and after the next press",
+    };
+    row(ui, about, "", |ui, label| {
+        ComboBox::from_id_salt(about)
+            .width(340.0)
+            .selected_text(name(*talk))
+            .show_ui(ui, |ui| {
+                for choice in [Talk::Always, Talk::Hold, Talk::Toggle, Talk::Mute] {
+                    ui.selectable_value(talk, choice, name(choice));
+                }
+            })
+            .response
+            .labelled_by(label);
+    });
+}
+
+/// The keys that people talk with in one place, and buttons to change them.
+fn talk_keys(ui: &mut Ui, choosing: &mut Option<KeysFor>, place: Place, keys: &mut Vec<String>) {
+    let mut remove = None;
+    let removable = keys.len() > 1;
+    for (i, key) in keys.iter().enumerate() {
+        keys_button(ui, choosing, KeysFor::Talk(place, i), key);
+        if removable && ui.small_button("Remove").clicked() {
+            remove = Some(i);
+        }
+    }
+    let next = KeysFor::Talk(place, keys.len());
+    if keys.is_empty() || *choosing == Some(next) {
+        keys_button(ui, choosing, next, "");
+    } else if ui.button("Add another key").clicked() {
+        *choosing = Some(next);
+    }
+    if let Some(i) = remove {
+        keys.remove(i);
+        *choosing = None;
+    }
 }
 
 /// A button to see whether the microphone hears anything.

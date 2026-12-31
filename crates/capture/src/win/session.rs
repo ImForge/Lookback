@@ -259,9 +259,13 @@ impl CaptureSession {
         };
 
         // After a resize, frames keep the old texture size until the pool is
-        // rebuilt. Skip this frame, because part of it may be cut off.
+        // rebuilt, and one that was already under way can still have it after
+        // that. Skip this frame, because part of it may be cut off. Rebuilding
+        // makes Windows send a new one, also if the window stands still.
         let size = frame.0.ContentSize()?;
-        if size != self.pool_size && size.Width > 0 && size.Height > 0 {
+        let texture = frame.0.Surface()?.Description()?;
+        let cut_off = texture.Width < size.Width || texture.Height < size.Height;
+        if (size != self.pool_size || cut_off) && size.Width > 0 && size.Height > 0 {
             drop(frame);
             self.rebuild_pool(size)?;
             return Ok(None);

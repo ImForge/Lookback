@@ -294,11 +294,16 @@ fn tracks_to_share(names: &[&str]) -> Vec<usize> {
     if let Some(everything) = find(lookback_recorder::EVERYTHING) {
         return vec![everything];
     }
-    // Clips from before there was such a track.
-    [find("PC sound"), find("Microphone")]
-        .into_iter()
-        .flatten()
-        .collect()
+    // Clips with only one of them, or from before there was such a track.
+    [
+        "PC sound",
+        "Microphone",
+        lookback_recorder::GAME_VOICE,
+        lookback_recorder::CHAT_VOICE,
+    ]
+    .into_iter()
+    .filter_map(find)
+    .collect()
 }
 
 /// Opens a file or folder in the program that Windows uses for it.
@@ -372,6 +377,7 @@ mod tests {
         let new = ["Everything", "PC sound", "Microphone", "Voice chat"];
         assert_eq!(tracks_to_share(&new), [0]);
         assert_eq!(tracks_to_share(&["PC sound", "Microphone"]), [0, 1]);
+        assert_eq!(tracks_to_share(&["Microphone: game", "Voice chat"]), [0]);
         assert_eq!(tracks_to_share(&["PC sound", "Without voice chat"]), [0]);
     }
 

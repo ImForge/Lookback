@@ -82,6 +82,29 @@ microphone_hotkey = ""
 # that you talk with in your games. They keep working there.
 push_to_talk = false
 talk_keys = ["V"]
+# Record what you say to your team in the game and what you say to your friends
+# in voice chat, such as Discord, on two sound tracks. Both get the same sound
+# from the microphone, so Lookback goes by the keys you talk with. This takes the
+# place of push_to_talk.
+split_microphone = false
+# Which of them to record: "both", "game" or "chat".
+split_record = "both"
+# When your game hears you, and when voice chat does:
+#   "always": all the time.
+#   "hold":   while you hold a key.
+#   "toggle": a key turns it on, and off again. It starts off.
+#   "mute":   a key turns it off, and on again. It starts on.
+# The keys for the game are the talk_keys above. Without keys, it is "always".
+game_talk = "hold"
+chat_talk = "always"
+chat_talk_keys = []
+# When voice chat is always open, your friends there also hear what you say while
+# you hold the key for the game. Lookback leaves that out of the voice chat track.
+# With true, it is on both.
+split_overlap = false
+# Take noise, such as fans and keyboards, out of the microphone. This happens on
+# your PC. Leave it off if Lookback should record singing or music.
+reduce_noise = false
 # Record voice chat, such as Discord, as a sound track of its own. Everything
 # except voice chat gets another one, so you can choose in an editor. The first
 # track still has both. Needs Windows 10 version 2004 or newer.

@@ -32,6 +32,10 @@ Clips have the PC's sound and your microphone. The window shows whether the micr
 
 The Sound page lets you choose the microphone, and shows with a moving bar whether it hears you. If you hold a key to talk in your games, choose "Record it only while I hold my talk key" and pick the same key there. Lookback only looks whether the key is down, so it keeps working in the game.
 
+If you talk to your team in the game and to friends in Discord with the same microphone, choose "Split it: my game and voice chat apart". Your voice then gets two tracks, or you record only one of the two. Windows does not tell which app your voice is for, so Lookback goes by your keys: while you hold your talk key for the game, you are on the game's track, and otherwise on the one for voice chat. You can also say that either is always open, or that a key turns it on or mutes it.
+
+"Reduce noise" takes fans, keyboards and other noise out of your voice. It uses [RNNoise](https://jmvalin.ca/demo/rnnoise/), a small neural network that runs on your PC, and [nnnoiseless](https://github.com/jneem/nnnoiseless), its version in Rust.
+
 "Keep voice chat apart" on the Sound page adds two more tracks: one with only voice chat, such as Discord, and one with everything except that. The first track still has all of it, so clips sound right everywhere.
 
 Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --help` lists options for a single run.
@@ -176,4 +180,4 @@ On Windows, the tests open a small coloured window, record it and check the save
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). The noise reduction has [a licence of its own](THIRD-PARTY.txt), which allows the same as long as its text comes along.
