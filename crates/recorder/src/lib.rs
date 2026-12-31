@@ -9,6 +9,7 @@
 mod clock;
 mod pipeline;
 mod sound;
+mod timers;
 
 use std::{
     fs::File,

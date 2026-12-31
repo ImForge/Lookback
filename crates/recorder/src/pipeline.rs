@@ -6,7 +6,7 @@ use std::{
 use lookback_capture::{CaptureOptions, CaptureSession, Gpu, WindowInfo};
 use lookback_encode::{MediaFoundation, VideoEncoder, VideoSettings};
 
-use crate::{Result, Settings, Shared, clock::Clock};
+use crate::{Result, Settings, Shared, clock::Clock, timers::PreciseTimers};
 
 /// How long to wait for the window's first picture.
 const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(3);
@@ -36,6 +36,7 @@ pub fn run(
     shared: &Shared,
     ready: Sender<()>,
 ) -> Result<()> {
+    let _timers = PreciseTimers::start();
     let gpu = Gpu::new()?;
     let options = CaptureOptions {
         cursor: settings.cursor,
@@ -185,6 +186,9 @@ impl Stats {
             buffer_mb = shared.recording().buffer.bytes() / 1_000_000,
             "last 10 seconds"
         );
+        if self.skipped * 10 > self.encoded {
+            tracing::warn!("this PC cannot keep up, so clips will not be smooth");
+        }
         *self = Self::new(Instant::now());
     }
 }

@@ -19,6 +19,10 @@ lookback-encode.workspace = true
 lookback-mux.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Media",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 tracing-subscriber.workspace = true
