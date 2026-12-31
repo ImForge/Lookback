@@ -15,16 +15,23 @@ repository = "https://github.com/ImForge/Lookback"
 lookback-audio = { path = "crates/audio" }
 lookback-buffer = { path = "crates/buffer" }
 lookback-capture = { path = "crates/capture" }
+lookback-config = { path = "crates/config" }
 lookback-encode = { path = "crates/encode" }
 lookback-mux = { path = "crates/mux" }
 lookback-recorder = { path = "crates/recorder" }
+lookback-storage = { path = "crates/storage" }
 
 anyhow = "1"
 directories = "6"
 global-hotkey = "0.11"
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
+fs4 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
 thiserror = "2"
+toml = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 windows = "0.101"

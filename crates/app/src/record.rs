@@ -1,14 +1,14 @@
 use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Context;
-use directories::UserDirs;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use lookback_capture::find_window;
+use lookback_config::Config;
 use lookback_recorder::{Recorder, Settings};
+use lookback_storage::{Details, Library};
 use windows::Win32::{
     System::SystemInformation::GetLocalTime,
     UI::WindowsAndMessaging::{
@@ -17,26 +17,29 @@ use windows::Win32::{
     },
 };
 
+use crate::library;
+
 /// How often to check whether the recorded window is still there.
 const CHECK_EVERY_MS: u32 = 500;
 
+/// Everything but the title comes from the settings file unless given here.
 #[derive(clap::Args)]
 pub struct Options {
     /// Any part of the window's title; upper and lower case are the same
     title: String,
     /// How many seconds a clip lasts
-    #[arg(short, long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=600))]
-    seconds: u64,
+    #[arg(short, long, value_parser = clap::value_parser!(u64).range(1..=600))]
+    seconds: Option<u64>,
     /// Frames per second
-    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(1..=240))]
-    fps: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=240))]
+    fps: Option<u32>,
     /// Video quality in megabits per second; higher looks better and uses more memory
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=200))]
-    bitrate: u32,
-    /// The keys that save a clip
-    #[arg(long, default_value = "Ctrl+Shift+F10")]
-    hotkey: String,
-    /// The folder for clips [default: Lookback in your Videos folder]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
+    bitrate: Option<u32>,
+    /// The keys that save a clip, such as Ctrl+Shift+F10
+    #[arg(long)]
+    hotkey: Option<String>,
+    /// The folder for clips
     #[arg(short, long)]
     output: Option<PathBuf>,
     /// Leave the mouse cursor out of the video
@@ -50,48 +53,62 @@ pub struct Options {
     mic: bool,
 }
 
-pub fn run(options: Options) -> anyhow::Result<()> {
-    let folder = match options.output {
-        Some(folder) => folder,
-        None => default_folder().context("no Videos folder found; choose one with --output")?,
-    };
-    fs::create_dir_all(&folder)
-        .with_context(|| format!("could not create {}", folder.display()))?;
+impl Options {
+    fn apply(&self, config: &mut Config) {
+        fn replace<T: Clone>(setting: &mut T, given: &Option<T>) {
+            if let Some(value) = given {
+                *setting = value.clone();
+            }
+        }
+        replace(&mut config.clip.seconds, &self.seconds);
+        replace(&mut config.clip.hotkey, &self.hotkey);
+        replace(&mut config.capture.fps, &self.fps);
+        replace(&mut config.capture.bitrate_mbps, &self.bitrate);
+        replace(&mut config.storage.folder, &self.output);
+        config.capture.cursor &= !self.no_cursor;
+        config.audio.pc_sound &= !self.no_sound;
+        config.audio.microphone |= self.mic;
+    }
+}
 
-    let hotkey: HotKey = options
-        .hotkey
+pub fn run(options: Options, mut config: Config) -> anyhow::Result<()> {
+    options.apply(&mut config);
+    let library = library::open(&config)?;
+
+    let keys = &config.clip.hotkey;
+    let hotkey: HotKey = keys
         .parse()
-        .with_context(|| format!("\"{}\" is not a valid hotkey", options.hotkey))?;
+        .with_context(|| format!("\"{keys}\" is not a valid hotkey"))?;
     let hotkeys = GlobalHotKeyManager::new()?;
     hotkeys.register(hotkey).with_context(|| {
-        format!(
-            "could not use {}; another program may have it, so try --hotkey",
-            options.hotkey
-        )
+        format!("could not use {keys}; another program may have it, so choose another hotkey")
     })?;
 
     let window = find_window(&options.title)?;
     let recorder = Recorder::start(
         &window,
         Settings {
-            length: Duration::from_secs(options.seconds),
-            fps: options.fps,
-            bits_per_second: options.bitrate * 1_000_000,
-            cursor: !options.no_cursor,
-            pc_sound: !options.no_sound,
-            microphone: options.mic,
+            length: Duration::from_secs(config.clip.seconds),
+            fps: config.capture.fps,
+            bits_per_second: config.capture.bitrate_mbps * 1_000_000,
+            cursor: config.capture.cursor,
+            pc_sound: config.audio.pc_sound,
+            microphone: config.audio.microphone,
         },
     )?;
     println!(
-        "Recording \"{}\". Press {} to save the last {} seconds, or Ctrl+C here to quit.",
-        window.title, options.hotkey, options.seconds
+        "Recording \"{}\". Press {keys} to save the last {} seconds, or Ctrl+C here to quit.",
+        window.title, config.clip.seconds
     );
 
     while recorder.is_running() {
         wait_for_messages();
         while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if event.state == HotKeyState::Pressed {
-                save(&recorder, &folder);
+            if event.state == HotKeyState::Pressed
+                && let Err(error) = save(&recorder, &library, &window.title)
+            {
+                // A failed save must not end the recording.
+                eprintln!("The clip was not saved: {error}");
             }
         }
     }
@@ -100,18 +117,30 @@ pub fn run(options: Options) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A failed save must not end the recording, so problems are only printed.
-fn save(recorder: &Recorder, folder: &Path) {
-    let path = free_path(folder, &local_time());
-    match recorder.save_clip(&path) {
-        Ok(clip) => println!(
-            "Saved {:.1} seconds ({} MB) to {}",
-            clip.length.as_secs_f32(),
-            clip.bytes.div_ceil(1_000_000),
-            path.display()
-        ),
-        Err(error) => eprintln!("Could not save the clip: {error}"),
+fn save(recorder: &Recorder, library: &Library, title: &str) -> anyhow::Result<()> {
+    let clip = recorder.clip().context("nothing has been recorded yet")?;
+    let details = Details {
+        title: title.to_owned(),
+        saved_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
+        length_seconds: clip.length().as_secs_f32(),
+        favorite: false,
+    };
+    let (saved, warn) = library.save(&local_time(), details, clip.max_bytes(), |path| {
+        clip.write(path)
+    })?;
+    println!(
+        "Saved {:.1} seconds ({} MB) to {}",
+        clip.length().as_secs_f32(),
+        saved.bytes.div_ceil(1_000_000),
+        saved.path.display()
+    );
+    if warn {
+        println!(
+            "Over {}% of your clip storage is now used.",
+            library.rules().warn_at_percent
+        );
     }
+    Ok(())
 }
 
 /// Hotkeys arrive as window messages, which Windows only delivers to a thread
@@ -127,10 +156,6 @@ fn wait_for_messages() {
     }
 }
 
-fn default_folder() -> Option<PathBuf> {
-    Some(UserDirs::new()?.video_dir()?.join("Lookback"))
-}
-
 /// Such as `2027-01-31 18-05-09`. File names cannot contain colons.
 fn local_time() -> String {
     // SAFETY: this call has no requirements.
@@ -139,14 +164,4 @@ fn local_time() -> String {
         "{:04}-{:02}-{:02} {:02}-{:02}-{:02}",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
     )
-}
-
-/// Adds a number if a clip was already saved in the same second.
-fn free_path(folder: &Path, name: &str) -> PathBuf {
-    let first = folder.join(format!("{name}.mp4"));
-    let others = (2..).map(|n| folder.join(format!("{name} ({n}).mp4")));
-    std::iter::once(first)
-        .chain(others)
-        .find(|path| !path.exists())
-        .expect("the list of names never ends")
 }

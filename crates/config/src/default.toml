@@ -1,0 +1,39 @@
+# Lookback settings. Save this file and start Lookback again to use changes.
+# To go back to the defaults, delete this file.
+
+[storage]
+# Where clips are saved. Leave it empty for the Lookback folder in Videos.
+# Write paths with single quotes, like 'D:\Clips'.
+folder = ''
+# The most space that all clips together may use.
+max_storage_gb = 5.0
+# What happens when a new clip does not fit:
+#   false: it is not saved, and Lookback tells you. Nothing is ever deleted.
+#   true:  the oldest clips are deleted to make room, but never favorites.
+overwrite_oldest = false
+# Never save a clip if that leaves less than this free on the disk.
+min_free_disk_gb = 2.0
+# Warn when this much of the space is used.
+warn_at_percent = 80
+
+[capture]
+# Frames per second, from 1 to 240.
+fps = 60
+# Video quality, from 1 to 200. Higher looks better, but clips take up more
+# space on the disk and in memory.
+bitrate_mbps = 20
+# Show the mouse cursor in clips.
+cursor = true
+
+[clip]
+# How long a clip is, from 1 to 600. The last seconds are always kept in
+# memory: about 75 MB for 30 seconds at 20 Mbps.
+seconds = 30
+# The keys that save a clip.
+hotkey = "Ctrl+Shift+F10"
+
+[audio]
+# Record the sound that plays on the PC.
+pc_sound = true
+# Record the microphone, as a second sound track.
+microphone = false

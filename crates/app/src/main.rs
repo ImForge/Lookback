@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod cli;
 #[cfg(windows)]
+mod library;
+#[cfg(windows)]
 mod record;
 
 #[cfg(windows)]

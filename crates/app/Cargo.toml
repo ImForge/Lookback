@@ -16,10 +16,11 @@ anyhow.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 clap.workspace = true
-directories.workspace = true
 global-hotkey.workspace = true
 lookback-capture.workspace = true
+lookback-config.workspace = true
 lookback-recorder.workspace = true
+lookback-storage.workspace = true
 tracing-subscriber.workspace = true
 windows = { workspace = true, features = [
     "Win32_System_SystemInformation",

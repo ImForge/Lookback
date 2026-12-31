@@ -1,0 +1,197 @@
+use std::{
+    fs,
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Result, Rules, Stored, decide};
+
+/// What is stored next to each clip, in a small file with the same name that
+/// ends in `.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    /// The game or window that was recorded.
+    pub title: String,
+    /// Milliseconds since 1970.
+    pub saved_at: u64,
+    pub length_seconds: f32,
+    /// Never deleted to make room.
+    #[serde(default)]
+    pub favorite: bool,
+}
+
+/// A video in the clips folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clip {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// `None` for videos that Lookback did not make. Those count towards the
+    /// limit but are never deleted.
+    pub details: Option<Details>,
+}
+
+impl Clip {
+    fn stored(&self) -> Stored {
+        Stored {
+            bytes: self.bytes,
+            saved_at: self.details.as_ref().map_or(0, |d| d.saved_at),
+            protected: self.details.as_ref().is_none_or(|d| d.favorite),
+        }
+    }
+}
+
+/// The folder with saved clips.
+pub struct Library {
+    folder: PathBuf,
+    rules: Rules,
+}
+
+impl Library {
+    /// Opens the folder, and creates it if needed.
+    pub fn open(folder: PathBuf, rules: Rules) -> Result<Self> {
+        fs::create_dir_all(&folder)?;
+        Ok(Self { folder, rules })
+    }
+
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// All clips, oldest first. Looks in the folder and the folders inside it.
+    pub fn clips(&self) -> Result<Vec<Clip>> {
+        let mut clips = Vec::new();
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                for entry in fs::read_dir(entry.path())? {
+                    clips.extend(read_clip(&entry?)?);
+                }
+            } else {
+                clips.extend(read_clip(&entry)?);
+            }
+        }
+        clips.sort_by_key(|clip| clip.stored().saved_at);
+        Ok(clips)
+    }
+
+    /// Saves a clip if the rules allow it.
+    ///
+    /// `max_bytes` is the most that `write` will write. The clip gets its real
+    /// name only once it is complete, and old clips are deleted only after
+    /// that, so a failure at any point loses nothing.
+    ///
+    /// Returns the clip, and whether to warn that storage is filling up.
+    pub fn save<E>(
+        &self,
+        name: &str,
+        details: Details,
+        max_bytes: u64,
+        write: impl FnOnce(&Path) -> std::result::Result<(), E>,
+    ) -> Result<(Clip, bool)>
+    where
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let clips = self.clips()?;
+        let stored: Vec<Stored> = clips.iter().map(Clip::stored).collect();
+        let free = fs4::available_space(&self.folder)?;
+        let plan = decide(&self.rules, &stored, free, max_bytes)?;
+
+        let path = free_path(&self.folder, name);
+        let unfinished = path.with_extension("mp4.part");
+        let finish = || {
+            write(&unfinished).map_err(|error| Error::Write(error.into()))?;
+            // The details go first: a clip without them counts as not ours.
+            write_details(&path, &details)?;
+            fs::rename(&unfinished, &path)?;
+            Ok(fs::metadata(&path)?.len())
+        };
+        let bytes = finish().inspect_err(|_: &Error| {
+            let _ = fs::remove_file(&unfinished);
+            let _ = fs::remove_file(details_path(&path));
+        })?;
+
+        for clip in plan.delete.into_iter().map(|i| &clips[i]) {
+            match delete(clip) {
+                Ok(()) => tracing::info!(path = %clip.path.display(), "deleted to make room"),
+                // For example because it is open in a video player.
+                Err(error) => {
+                    tracing::warn!(path = %clip.path.display(), %error, "could not delete");
+                }
+            }
+        }
+        let clip = Clip {
+            path,
+            bytes,
+            details: Some(details),
+        };
+        Ok((clip, plan.warn))
+    }
+
+    /// Marks or unmarks the newest clip as a favorite, and returns it.
+    pub fn set_newest_favorite(&self, favorite: bool) -> Result<Option<Clip>> {
+        let newest = self
+            .clips()?
+            .into_iter()
+            .rev()
+            .find(|clip| clip.details.is_some());
+        let Some(mut clip) = newest else {
+            return Ok(None);
+        };
+        if let Some(details) = &mut clip.details {
+            details.favorite = favorite;
+            write_details(&clip.path, details)?;
+        }
+        Ok(Some(clip))
+    }
+}
+
+fn read_clip(entry: &fs::DirEntry) -> Result<Option<Clip>> {
+    let path = entry.path();
+    let is_video = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"));
+    if !is_video || !entry.file_type()?.is_file() {
+        return Ok(None);
+    }
+    // Damaged details count as none, which protects the clip.
+    let details = fs::read(details_path(&path))
+        .ok()
+        .and_then(|json| serde_json::from_slice(&json).ok());
+    Ok(Some(Clip {
+        bytes: entry.metadata()?.len(),
+        path,
+        details,
+    }))
+}
+
+fn details_path(clip: &Path) -> PathBuf {
+    clip.with_extension("json")
+}
+
+/// Replaces the details in one step, so a crash cannot leave half a file.
+fn write_details(clip: &Path, details: &Details) -> io::Result<()> {
+    let path = details_path(clip);
+    let unfinished = path.with_extension("json.part");
+    fs::write(&unfinished, serde_json::to_vec_pretty(details)?)?;
+    fs::rename(unfinished, path)
+}
+
+fn delete(clip: &Clip) -> io::Result<()> {
+    fs::remove_file(&clip.path)?;
+    match fs::remove_file(details_path(&clip.path)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Adds a number if the name is taken.
+fn free_path(folder: &Path, name: &str) -> PathBuf {
+    let first = folder.join(format!("{name}.mp4"));
+    let others = (2..).map(|n| folder.join(format!("{name} ({n}).mp4")));
+    std::iter::once(first)
+        .chain(others)
+        .find(|path| !path.exists())
+        .expect("the list of names never ends")
+}

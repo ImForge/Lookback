@@ -23,7 +23,18 @@ cargo run --release -p lookback -- record "notepad"
 
 Clips have the PC's sound. Add `--mic` to record your microphone too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
 
-Clips go to `Videos\Lookback`. Run `cargo run -p lookback -- record --help` to change the length, quality, hotkey or folder.
+Clips go to `Videos\Lookback`. `lookback record --help` lists options for a single run.
+
+## Settings and storage
+
+`lookback settings` shows where the settings file is. It explains each setting, such as clip length, quality, hotkey and folder.
+
+All clips together may use 5 GB by default. When a clip does not fit, Lookback refuses to save it and tells you. It never deletes anything unless you set `overwrite_oldest = true`. Then it deletes your oldest clips to make room, but never:
+
+- favorites, which you mark with `lookback favorite` right after saving a clip
+- videos in the folder that Lookback did not make
+
+`lookback clips` lists your clips and the space they use. Each clip has a small `.json` file next to it with its details. Keep the two together.
 
 A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture.
 
@@ -41,6 +52,8 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | `crates/buffer` | Keeps the last seconds of compressed video and sound in memory |
 | `crates/mux` | Writes compressed video and sound into an MP4 file |
 | `crates/recorder` | Joins the parts above and saves clips |
+| `crates/storage` | Applies the storage limit and keeps track of saved clips |
+| `crates/config` | Reads the settings file |
 | `crates/app` | The `lookback` program |
 
 ## Working on it

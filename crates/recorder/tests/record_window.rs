@@ -137,13 +137,14 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
     let folder = std::env::temp_dir().join("lookback-recorder-test");
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("clip.mp4");
-    let clip = recorder.save_clip(&path).unwrap();
+    let clip = recorder.clip().unwrap();
+    clip.write(&path).unwrap();
     recorder.stop().unwrap();
 
-    assert!(!path.with_extension("mp4.part").exists());
-    assert_eq!(clip.bytes, path.metadata().unwrap().len());
+    let bytes = path.metadata().unwrap().len();
+    assert!(bytes <= clip.max_bytes(), "{bytes}");
     // Clips start on a keyframe, and there is one every second.
-    let length = clip.length.as_secs_f32();
+    let length = clip.length().as_secs_f32();
     assert!((2.0..3.2).contains(&length), "{length} s");
 
     let frames = decode(&path);

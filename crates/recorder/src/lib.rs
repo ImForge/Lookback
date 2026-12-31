@@ -11,7 +11,7 @@ mod pipeline;
 mod sound;
 
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{BufWriter, Write},
     path::Path,
     sync::{
@@ -25,7 +25,7 @@ use std::{
 
 use clock::Clock;
 use lookback_audio::Source;
-use lookback_buffer::RingBuffer;
+use lookback_buffer::{Packet, RingBuffer};
 use lookback_capture::WindowInfo;
 use lookback_mux::{Audio, Video};
 
@@ -63,11 +63,59 @@ pub struct Settings {
 /// a little early to reach a keyframe.
 const EXTRA_SOUND: Duration = Duration::from_secs(3);
 
-/// What was saved.
-#[derive(Debug, Clone, Copy)]
+/// The last moments, taken out of memory but not on disk yet.
 pub struct Clip {
-    pub length: Duration,
-    pub bytes: u64,
+    video: Vec<Packet>,
+    sound: Vec<(&'static str, Vec<Packet>)>,
+    width: u16,
+    height: u16,
+    parameter_sets: Vec<u8>,
+    frame_duration: Duration,
+}
+
+impl Clip {
+    pub fn length(&self) -> Duration {
+        match (self.video.first(), self.video.last()) {
+            (Some(first), Some(last)) => last.time - first.time + self.frame_duration,
+            _ => Duration::ZERO,
+        }
+    }
+
+    /// The most bytes that [`write`](Self::write) can produce. The real number
+    /// is slightly lower.
+    pub fn max_bytes(&self) -> u64 {
+        // Per packet: entries in the index, and unit lengths that take a byte
+        // more than the start codes they replace.
+        const PER_PACKET: usize = 64;
+        const FIXED: usize = 8192;
+        let packets = self.sound.iter().flat_map(|(_, packets)| packets);
+        let packets = self.video.iter().chain(packets);
+        (FIXED + packets.map(|p| p.data.len() + PER_PACKET).sum::<usize>()) as u64
+    }
+
+    /// Writes the clip as an MP4, and waits until it is safely on the disk.
+    pub fn write(&self, path: &Path) -> Result<()> {
+        let video = Video {
+            packets: &self.video,
+            width: self.width,
+            height: self.height,
+            frame_duration: self.frame_duration,
+            parameter_sets: &self.parameter_sets,
+        };
+        let sound: Vec<Audio> = self
+            .sound
+            .iter()
+            .map(|(name, packets)| Audio { packets, name })
+            .collect();
+        let write = || -> std::result::Result<(), lookback_mux::Error> {
+            let mut file = BufWriter::new(File::create(path)?);
+            lookback_mux::write_mp4(&mut file, video, &sound)?;
+            file.flush()?;
+            file.get_ref().sync_all()?;
+            Ok(())
+        };
+        Ok(write()?)
+    }
 }
 
 /// A recording in progress. It stops when this is dropped.
@@ -177,60 +225,24 @@ impl Recorder {
         self.video.as_ref().is_some_and(|t| !t.is_finished())
     }
 
-    /// Saves the last [`Settings::length`] to an MP4 file.
-    ///
-    /// The file is written under a temporary name and renamed when complete,
-    /// so a crash or a full disk never leaves a broken clip behind.
-    pub fn save_clip(&self, path: &Path) -> Result<Clip> {
-        // Hold the lock only while taking the packets, not while writing.
-        let (packets, sound, width, height, parameter_sets) = {
-            let recording = self.shared.recording();
-            let packets = recording.buffer.clip(self.settings.length);
-            let start = packets.first().map_or(Duration::ZERO, |first| first.time);
-            let sound: Vec<_> = recording
+    /// Takes the last [`Settings::length`] out of memory. This is quick, and
+    /// recording goes on. Returns `None` if nothing has been recorded yet.
+    pub fn clip(&self) -> Option<Clip> {
+        let recording = self.shared.recording();
+        let video = recording.buffer.clip(self.settings.length);
+        let start = video.first()?.time;
+        Some(Clip {
+            sound: recording
                 .sound
                 .iter()
                 .map(|track| (track.name, track.buffer.clip_from(start)))
-                .collect();
-            (
-                packets,
-                sound,
-                recording.width,
-                recording.height,
-                recording.parameter_sets.clone(),
-            )
-        };
-        let video = Video {
-            packets: &packets,
-            width,
-            height,
+                .collect(),
+            video,
+            width: recording.width,
+            height: recording.height,
+            parameter_sets: recording.parameter_sets.clone(),
             frame_duration: Duration::from_secs(1) / self.settings.fps,
-            parameter_sets: &parameter_sets,
-        };
-        let sound: Vec<Audio> = sound
-            .iter()
-            .map(|(name, packets)| Audio { packets, name })
-            .collect();
-        let (Some(first), Some(last)) = (packets.first(), packets.last()) else {
-            return Err(lookback_mux::Error::Empty.into());
-        };
-        let length = last.time - first.time + video.frame_duration;
-
-        let unfinished = path.with_extension("mp4.part");
-        let write = || -> std::result::Result<Clip, lookback_mux::Error> {
-            let mut file = BufWriter::new(File::create(&unfinished)?);
-            lookback_mux::write_mp4(&mut file, video, &sound)?;
-            file.flush()?;
-            file.get_ref().sync_all()?;
-            let bytes = file.get_ref().metadata()?.len();
-            drop(file);
-            fs::rename(&unfinished, path)?;
-            Ok(Clip { length, bytes })
-        };
-        let clip = write().inspect_err(|_| {
-            let _ = fs::remove_file(&unfinished);
-        })?;
-        Ok(clip)
+        })
     }
 
     /// Stops recording and reports what went wrong, if anything did.
