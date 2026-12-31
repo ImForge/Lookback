@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lookback_capture::{CaptureOptions, CaptureSession, Gpu, WindowInfo};
+use lookback_capture::{CaptureOptions, CaptureSession, Gpu, Target};
 use lookback_encode::{MediaFoundation, VideoEncoder, VideoSettings};
 
 use crate::{Result, Settings, Shared, clock::Clock, timers::PreciseTimers};
@@ -30,7 +30,7 @@ const REPORT_EVERY: Duration = Duration::from_secs(10);
 
 /// Records until told to stop or until the window closes.
 pub fn run(
-    window: &WindowInfo,
+    target: &Target,
     settings: Settings,
     clock: Clock,
     shared: &Shared,
@@ -41,7 +41,7 @@ pub fn run(
     let options = CaptureOptions {
         cursor: settings.cursor,
     };
-    let mut session = CaptureSession::start(&gpu, window, options)?;
+    let mut session = CaptureSession::start(&gpu, target, options)?;
     let mut frame = session.next_frame(FIRST_FRAME_LIMIT)?;
 
     let max_height = settings.max_height;

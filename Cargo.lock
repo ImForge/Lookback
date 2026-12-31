@@ -2227,6 +2227,7 @@ version = "0.1.0"
 dependencies = [
  "lookback-capture",
  "serde",
+ "tempfile",
  "thiserror 2.0.28",
  "toml",
  "tracing",

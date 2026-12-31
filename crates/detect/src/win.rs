@@ -20,6 +20,34 @@ pub fn find_running(games: &Games) -> lookback_capture::Result<Option<(String, W
     Ok(found)
 }
 
+/// Open windows that belong to no known game, for the person to choose from: a
+/// title and the name of the program file. Each program is there once.
+pub fn open_programs(games: &Games) -> lookback_capture::Result<Vec<(String, String)>> {
+    // Parts of Windows itself.
+    const NEVER_GAMES: [&str; 4] = [
+        "explorer.exe",
+        "ApplicationFrameHost.exe",
+        "TextInputHost.exe",
+        "SystemSettings.exe",
+    ];
+    let programs = running_programs()?;
+    let mut found: Vec<(String, String)> = Vec::new();
+    for window in list_windows()? {
+        let Some(Program { exe, .. }) = programs.get(&window.process_id) else {
+            continue;
+        };
+        let is = |other: &str| other.eq_ignore_ascii_case(exe);
+        if window.process_id != std::process::id()
+            && games.recognise(exe, &window.title).is_none()
+            && !NEVER_GAMES.iter().any(|name| is(name))
+            && !found.iter().any(|(_, name)| is(name))
+        {
+            found.push((window.title, exe.clone()));
+        }
+    }
+    Ok(found)
+}
+
 pub struct Program {
     /// The name of its file.
     pub exe: String,

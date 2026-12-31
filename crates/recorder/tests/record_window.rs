@@ -13,7 +13,7 @@ use std::{
 };
 
 use common::{COLOUR, open_test_window};
-use lookback_capture::{WindowInfo, find_window};
+use lookback_capture::{Target, WindowInfo, find_window};
 use lookback_recorder::{Recorder, Settings};
 use windows::{
     Win32::{
@@ -148,7 +148,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         voice_chat: false,
         microphone: false,
     };
-    let recorder = Recorder::start(&window, settings).unwrap();
+    let recorder = Recorder::start(&Target::Window(window), settings).unwrap();
 
     // Players of windowed games resize the window, so do that halfway.
     thread::sleep(Duration::from_secs(2));

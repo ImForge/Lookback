@@ -1,4 +1,4 @@
-//! Finds windows and grabs their frames.
+//! Finds windows and screens, and grabs their frames.
 //!
 //! Capture uses Windows Graphics Capture, the official Windows screen capture
 //! API. Nothing is injected into the captured program, which is what keeps
@@ -16,5 +16,6 @@ pub use error::{Error, Result};
 pub use image::Image;
 #[cfg(windows)]
 pub use win::{
-    CaptureOptions, CaptureSession, Gpu, GpuFrame, WindowInfo, find_window, list_windows,
+    CaptureOptions, CaptureSession, Gpu, GpuFrame, Screen, Target, WindowInfo, find_window,
+    list_screens, list_windows,
 };

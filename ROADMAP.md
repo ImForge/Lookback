@@ -10,7 +10,6 @@
 
 In this order, unless someone needs a later one badly:
 
-- Record a whole monitor
 - Keep recording for a few seconds after the hotkey, for moments that are not over yet
 - Settings per game
 - Shrink a clip to a size that chat apps accept

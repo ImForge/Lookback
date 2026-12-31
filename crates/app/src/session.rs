@@ -2,8 +2,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::Context;
-use lookback_capture::WindowInfo;
+use anyhow::{Context, bail};
+use lookback_capture::{Screen, Target, list_screens};
 use lookback_config::Config;
 use lookback_recorder::{Recorder, Settings};
 use lookback_storage::{Clip, Details};
@@ -11,9 +11,9 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::library;
 
-pub fn start(window: &WindowInfo, config: &Config) -> lookback_recorder::Result<Recorder> {
+pub fn start(target: &Target, config: &Config) -> lookback_recorder::Result<Recorder> {
     Recorder::start(
-        window,
+        target,
         Settings {
             length: Duration::from_secs(config.longest_clip()),
             max_bytes: config.capture.max_memory_mb as usize * 1_000_000,
@@ -26,6 +26,21 @@ pub fn start(window: &WindowInfo, config: &Config) -> lookback_recorder::Result<
             voice_chat: config.audio.voice_chat,
         },
     )
+}
+
+/// Such as `Screen 1 (1920 x 1080)`, where `i` starts at zero.
+pub fn screen_name(i: usize, screen: &Screen) -> String {
+    format!("Screen {} ({} x {})", i + 1, screen.width, screen.height)
+}
+
+/// Finds a screen by its number, which starts at one.
+pub fn find_screen(number: usize) -> anyhow::Result<Target> {
+    let mut screens = list_screens()?;
+    let count = screens.len();
+    if !(1..=count).contains(&number) {
+        bail!("there is no screen {number}; this PC has {count}");
+    }
+    Ok(Target::Screen(screens.swap_remove(number - 1)))
 }
 
 pub struct Saved {

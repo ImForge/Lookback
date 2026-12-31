@@ -61,6 +61,8 @@ pub struct Storage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capture {
+    /// Zero for games, or the number of a screen.
+    pub screen: u32,
     pub fps: u32,
     pub bitrate_mbps: u32,
     pub max_height: u32,

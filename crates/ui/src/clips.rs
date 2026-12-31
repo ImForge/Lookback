@@ -310,7 +310,7 @@ fn welcome(ui: &mut Ui, config: &Config) {
         ui.add_space(4.0);
         theme::note(
             ui,
-            "Is a game not recognised? Add it to your own list on the General page.",
+            "Is a game not recognised? Add it on the page \"Games and screens\".",
         );
     });
 }

@@ -8,6 +8,7 @@ use lookback_config::{Config, Length};
 
 use crate::{
     System,
+    games::Games,
     keys::{self, Pressed},
     theme::{self, AMBER, GREEN, RED, card, note},
     window::Page,
@@ -28,6 +29,7 @@ pub struct Settings {
     saved: Config,
     /// Which clip length is waiting for its new keys.
     choosing_keys: Option<usize>,
+    games: Games,
     /// Why saving failed.
     error: Option<String>,
 }
@@ -38,6 +40,7 @@ impl Settings {
             saved: config.clone(),
             config,
             choosing_keys: None,
+            games: Games::default(),
             error: None,
         }
     }
@@ -90,6 +93,7 @@ impl Settings {
     ) -> Result<(), String> {
         match page {
             Page::Clips => {}
+            Page::Games => return self.games.show(ui, &mut self.config, system),
             Page::Shortcuts => self.shortcuts(ui),
             Page::Video => self.video(ui),
             Page::Sound => self.sound(ui),
@@ -372,19 +376,14 @@ impl Settings {
                  notifications while you play in full screen.",
             );
         });
-        card(ui, "Games and help", |ui| {
+        card(ui, "Help", |ui| {
             note(
                 ui,
-                "Lookback knows many games. Add yours to your own list if it is not recognised.",
+                "If something goes wrong, the logs explain what happened. They stay on this PC.",
             );
-            ui.horizontal(|ui| {
-                if ui.button("Open my list of games").clicked() {
-                    result = system.open(&system.games_file());
-                }
-                if ui.button("Open log folder").clicked() {
-                    result = system.open(&system.logs_folder());
-                }
-            });
+            if ui.button("Open log folder").clicked() {
+                result = system.open(&system.logs_folder());
+            }
             note(ui, concat!("Lookback ", env!("CARGO_PKG_VERSION")));
         });
         result

@@ -80,6 +80,27 @@ impl Games {
         Ok(Self::parse(&own)?)
     }
 
+    /// Adds a game to the person's own list at `path`, and keeps everything
+    /// that is there already.
+    pub fn add(path: &Path, name: &str, exe: &str) -> Result<(), Error> {
+        Self::load(path)?;
+        let mut text = fs::read_to_string(path)?;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let quoted = |text: &str| toml::Value::from(text.trim()).to_string();
+        text += &format!(
+            "\n[[game]]\nname = {}\nexe = {}\n",
+            quoted(name),
+            quoted(exe)
+        );
+        Self::parse(&text)?;
+        // In one step, so a crash cannot leave half of the list.
+        let unfinished = path.with_extension("toml.part");
+        fs::write(&unfinished, text)?;
+        Ok(fs::rename(unfinished, path)?)
+    }
+
     fn parse(own: &str) -> Result<Self, toml::de::Error> {
         let mut games = toml::from_str::<List>(own)?.game;
         games.extend(toml::from_str::<List>(BUILT_IN)?.game);
@@ -122,6 +143,20 @@ mod tests {
         let games = Games::parse(own).unwrap();
         assert_eq!(games.recognise("cs2.exe", ""), Some("CS"));
         assert_eq!(games.recognise("dota2.exe", ""), Some("Dota 2"));
+    }
+
+    #[test]
+    fn games_can_be_added_to_the_own_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("games.toml");
+        Games::add(&path, "Say \"hi\"", "Hi.exe").unwrap();
+        fs::write(&path, fs::read_to_string(&path).unwrap() + "# mine").unwrap();
+        Games::add(&path, " Second ", "second.exe").unwrap();
+        let games = Games::load(&path).unwrap();
+        assert_eq!(games.recognise("hi.exe", ""), Some("Say \"hi\""));
+        assert_eq!(games.recognise("second.exe", ""), Some("Second"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(OWN_LIST) && text.contains("\n# mine\n"));
     }
 
     #[test]

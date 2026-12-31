@@ -14,4 +14,4 @@ mod win;
 pub use chat::voice_chat;
 pub use games::{Error, Games};
 #[cfg(windows)]
-pub use win::find_running;
+pub use win::{find_running, open_programs};

@@ -22,6 +22,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Page {
     Clips,
+    Games,
     Shortcuts,
     Video,
     Sound,
@@ -29,8 +30,9 @@ pub(crate) enum Page {
     General,
 }
 
-const PAGES: [(Page, &str); 6] = [
+const PAGES: [(Page, &str); 7] = [
     (Page::Clips, "Clips"),
+    (Page::Games, "Games and screens"),
     (Page::Shortcuts, "Shortcuts"),
     (Page::Video, "Video and memory"),
     (Page::Sound, "Sound"),
@@ -207,7 +209,7 @@ pub(crate) mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::Picture;
+    use crate::{Picture, Program};
 
     /// Remembers what the window asked for.
     #[derive(Clone)]
@@ -270,6 +272,24 @@ pub(crate) mod tests {
         }
         fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture> {
             |_, _| None
+        }
+        fn screens(&self) -> Vec<String> {
+            vec![
+                "Screen 1 (1920 x 1080)".into(),
+                "Screen 2 (1280 x 1024)".into(),
+            ]
+        }
+        fn open_programs(&self) -> Vec<Program> {
+            [("My little game 0.3", "little.exe"), ("Notes", "notes.exe")]
+                .map(|(title, exe)| Program {
+                    title: title.into(),
+                    exe: exe.into(),
+                })
+                .into()
+        }
+        fn add_game(&self, name: &str, exe: &str) -> Result<(), String> {
+            self.asked.borrow_mut().push(format!("add {name} {exe}"));
+            Ok(())
         }
         fn games_file(&self) -> PathBuf {
             "games.toml".into()
@@ -426,6 +446,35 @@ pub(crate) mod tests {
         click(&mut window, "Cut");
         assert!(window.query_by_label("Save as a new clip").is_none());
         window.get_by_label_contains("click to hide");
+    }
+
+    #[test]
+    fn an_open_program_can_be_added_as_a_game() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Games and screens");
+        click(&mut window, "Add little.exe");
+        window
+            .get_by_role_and_label(Role::TextInput, "Name of the game")
+            .focus();
+        window.run_steps(2);
+        window.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+        window.run_steps(2);
+        window
+            .get_by_role_and_label(Role::TextInput, "Name of the game")
+            .type_text("Little");
+        window.run_steps(2);
+        click(&mut window, "Add game");
+        assert_eq!(*fake.asked.borrow(), ["add Little little.exe"]);
+        assert!(window.query_by_label("Add game").is_none());
+    }
+
+    #[test]
+    fn a_whole_screen_can_be_recorded() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Games and screens");
+        click(&mut window, "All of Screen 2 (1280 x 1024), all the time");
+        click(&mut window, "Save changes");
+        assert_eq!(fake.saved.borrow()[0].capture.screen, 2);
     }
 
     #[test]

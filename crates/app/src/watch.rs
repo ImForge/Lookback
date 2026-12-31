@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use lookback_capture::Target;
 use lookback_config::Config;
 use lookback_detect::{Games, find_running};
 use lookback_recorder::Recorder;
@@ -15,7 +16,7 @@ use crate::{
     files::Files,
     hotkeys::{Hotkeys, wait_for_messages},
     library, notify,
-    session::{save_clip, start},
+    session::{find_screen, save_clip, start},
     tray::{Action, Tray},
     window,
 };
@@ -145,7 +146,8 @@ impl Watcher {
             let text = "No game is being recorded right now.";
             return self.problem("There is nothing to save", text);
         };
-        match save_clip(&recording.recorder, &self.config, &recording.game, seconds) {
+        let title = self.title(recording);
+        match save_clip(&recording.recorder, &self.config, &title, seconds) {
             Ok(saved) => {
                 let mut text = format!("The last {:.0} seconds", saved.seconds);
                 if let Some(warning) = saved.warning {
@@ -153,7 +155,7 @@ impl Watcher {
                 }
                 notify::saved(
                     &self.config.notifications,
-                    &format!("Clip saved: {}", recording.game),
+                    &format!("Clip saved: {title}"),
                     &text,
                     &saved.clip.path,
                 );
@@ -161,6 +163,15 @@ impl Watcher {
             Err(error) => self.problem("The clip was not saved", &format!("{error:#}")),
         }
         self.show_usage();
+    }
+
+    /// What a clip is named after. A whole screen may show a game.
+    fn title(&self, recording: &Recording) -> String {
+        let game = match self.config.capture.screen {
+            0 => None,
+            _ => find_running(&self.games).ok().flatten(),
+        };
+        game.map_or_else(|| recording.game.clone(), |(game, _)| game)
     }
 
     fn problem(&self, title: &str, text: &str) {
@@ -196,7 +207,11 @@ impl Watcher {
         };
         if recording.recorder.is_running() {
             if !recording.recorder.size_changed() {
-                if recording.recorder.only_black() && self.black.as_ref() != Some(&recording.game) {
+                // A whole screen may well be black for a while.
+                if self.config.capture.screen == 0
+                    && recording.recorder.only_black()
+                    && self.black.as_ref() != Some(&recording.game)
+                {
                     let game = recording.game.clone();
                     let text = "Clips of it will be black too. Choose borderless or windowed \
                                 mode in the game's video settings.";
@@ -227,12 +242,19 @@ impl Watcher {
         if self.recording.as_ref().is_some_and(|r| r.ended.is_none()) {
             return Ok(());
         }
-        let Some((game, window)) = find_running(&self.games)? else {
+        let found = match self.config.capture.screen {
+            0 => find_running(&self.games)?.map(|(game, window)| (game, Target::Window(window))),
+            // It may be a screen that is only connected at times.
+            number => find_screen(number as usize)
+                .ok()
+                .map(|screen| (format!("Screen {number}"), screen)),
+        };
+        let Some((game, target)) = found else {
             self.failed = None;
             self.black = None;
             return Ok(());
         };
-        match start(&window, &self.config) {
+        match start(&target, &self.config) {
             Ok(recorder) => {
                 tracing::info!(game, "recording a game");
                 self.failed = None;

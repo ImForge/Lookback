@@ -40,7 +40,9 @@ Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --hel
 
 Recording starts when a known game opens and stops when it closes. You can still save the last moments for a minute after that.
 
-The built-in list is [`crates/detect/games.toml`](crates/detect/games.toml). Adding a game there is an easy first contribution. To add one just for yourself, use your own list. `lookback files` prints where it is.
+The built-in list is [`crates/detect/games.toml`](crates/detect/games.toml). Adding a game there is an easy first contribution. To add one just for yourself, start the game, open the page "Games and screens" and choose "Add".
+
+On the same page you can record a whole screen instead, all the time and whatever is on it. That also helps with a game that gives a black picture.
 
 ## Settings and storage
 
@@ -77,7 +79,7 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 
 | Folder | What it does |
 | --- | --- |
-| `crates/capture` | Finds windows and grabs their frames from the graphics card |
+| `crates/capture` | Finds windows and screens, and grabs their frames from the graphics card |
 | `crates/detect` | Recognises running games and voice chat apps |
 | `crates/audio` | Records PC sound, single programs and the microphone as steady streams |
 | `crates/encode` | Compresses frames to H.264 with the graphics card, or in software without one, and sound to AAC |

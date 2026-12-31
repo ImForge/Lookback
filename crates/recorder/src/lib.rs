@@ -1,4 +1,4 @@
-//! Records a window and its sound into memory and saves clips from it.
+//! Records a window or a screen, and its sound, into memory and saves clips from it.
 //!
 //! A thread in the background repeats three steps for every frame: take the
 //! newest picture of the window, encode it, and put the result in the ring
@@ -26,7 +26,7 @@ use std::{
 
 use clock::Clock;
 use lookback_buffer::{Packet, RingBuffer};
-use lookback_capture::WindowInfo;
+use lookback_capture::Target;
 use lookback_mux::{Audio, Video};
 use sound::Track;
 
@@ -167,7 +167,7 @@ impl Shared {
 
 impl Recorder {
     /// Starts recording. Returns once capture and video encoding both work.
-    pub fn start(window: &WindowInfo, settings: Settings) -> Result<Self> {
+    pub fn start(target: &Target, settings: Settings) -> Result<Self> {
         // Many players only play the first sound track, so PC sound comes first.
         let tracks: Vec<(Track, &str)> = [
             (settings.pc_sound, Track::PcSound, "PC sound"),
@@ -203,9 +203,9 @@ impl Recorder {
         let (ready, started) = mpsc::channel();
         let video = thread::spawn({
             let shared = shared.clone();
-            let window = window.clone();
+            let target = target.clone();
             move || {
-                pipeline::run(&window, settings, clock, &shared, ready)
+                pipeline::run(&target, settings, clock, &shared, ready)
                     .inspect_err(|error| tracing::error!(%error, "recording stopped"))
             }
         });

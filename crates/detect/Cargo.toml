@@ -16,6 +16,9 @@ serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 lookback-capture.workspace = true
 tracing.workspace = true

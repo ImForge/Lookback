@@ -22,6 +22,11 @@ min_free_disk_gb = 2.0
 warn_at_percent = 80
 
 [capture]
+# What to record.
+#   0:    games, from when they open until they close.
+#   1, 2: that whole screen, all the time and whatever is on it. The main screen
+#         is 1.
+screen = 0
 # Frames per second, from 1 to 240.
 fps = 60
 # Video quality, from 1 to 200. Higher looks better, but clips take up more

@@ -2,7 +2,9 @@ use std::{io, path::PathBuf, process::ExitCode, time::Duration};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use lookback_capture::{CaptureOptions, CaptureSession, Gpu, find_window, list_windows};
+use lookback_capture::{
+    CaptureOptions, CaptureSession, Gpu, Target, find_window, list_screens, list_windows,
+};
 use lookback_detect::Games;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::fmt::writer::MakeWriterExt;
@@ -21,7 +23,7 @@ use windows::{
     core::{HSTRING, w},
 };
 
-use crate::{files::Files, library, record, watch, window};
+use crate::{files::Files, library, record, session, watch, window};
 
 /// Starts Lookback without opening its window.
 pub const BACKGROUND: &str = "--background";
@@ -46,7 +48,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List the windows that can be captured
+    /// List the windows and screens that can be captured
     Windows,
     /// Save one frame of a window as a PNG
     Snapshot {
@@ -59,7 +61,7 @@ enum Command {
         #[arg(long)]
         no_cursor: bool,
     },
-    /// Record one window, whatever it is, and save the last seconds on a hotkey
+    /// Record one window or screen, whatever it is, and save the last seconds on a hotkey
     Record(record::Options),
     /// List saved clips and how much space they use
     Clips,
@@ -134,6 +136,9 @@ fn run_command(cli: Cli) -> anyhow::Result<()> {
     let load_config = || files.load_config();
     match command {
         Command::Windows => {
+            for (i, screen) in list_screens()?.iter().enumerate() {
+                println!("{}", session::screen_name(i, screen));
+            }
             for window in list_windows()? {
                 println!("{:>8}  {}", window.process_id, window.title);
             }
@@ -145,7 +150,8 @@ fn run_command(cli: Cli) -> anyhow::Result<()> {
         } => {
             let window = find_window(&title)?;
             let options = CaptureOptions { cursor: !no_cursor };
-            let mut session = CaptureSession::start(&Gpu::new()?, &window, options)?;
+            let mut session =
+                CaptureSession::start(&Gpu::new()?, &Target::Window(window.clone()), options)?;
             let image = session.next_frame(Duration::from_secs(3))?.to_image()?;
             image
                 .save_png(&output)

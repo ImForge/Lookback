@@ -19,7 +19,7 @@ use windows::{
     },
     Win32::{
         Foundation::HWND,
-        Graphics::Direct3D11::ID3D11Texture2D,
+        Graphics::{Direct3D11::ID3D11Texture2D, Gdi::HMONITOR},
         System::WinRT::{
             Direct3D11::IDirect3DDxgiInterfaceAccess,
             Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -29,7 +29,7 @@ use windows::{
     core::{Interface, factory},
 };
 
-use super::{Gpu, WindowInfo};
+use super::{Gpu, Screen, WindowInfo};
 use crate::{Error, Image, Result};
 
 const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -50,7 +50,15 @@ impl Default for CaptureOptions {
     }
 }
 
-/// A running capture of one window. Capture stops when this is dropped.
+/// What to capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Window(WindowInfo),
+    /// Everything on a monitor, whatever it is.
+    Screen(Screen),
+}
+
+/// A running capture of one window or screen. Capture stops when this is dropped.
 pub struct CaptureSession {
     gpu: Gpu,
     device: IDirect3DDevice,
@@ -58,23 +66,34 @@ pub struct CaptureSession {
     session: GraphicsCaptureSession,
     /// Kept because Windows forgets our `Closed` handler once this is gone.
     _item: GraphicsCaptureItem,
-    window: HWND,
+    /// `None` for a screen.
+    window: Option<HWND>,
     frame_ready: Receiver<()>,
     closed: Arc<AtomicBool>,
     pool_size: SizeInt32,
 }
 
 impl CaptureSession {
-    pub fn start(gpu: &Gpu, window: &WindowInfo, options: CaptureOptions) -> Result<Self> {
+    pub fn start(gpu: &Gpu, target: &Target, options: CaptureOptions) -> Result<Self> {
         if !GraphicsCaptureSession::IsSupported()? {
             return Err(Error::Unsupported);
         }
 
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        // SAFETY: Windows checks the handle and returns an error if the window
-        // has closed.
-        let item: GraphicsCaptureItem =
-            unsafe { interop.CreateForWindow(HWND(window.handle as *mut _))? };
+        // SAFETY: Windows checks the handles and returns an error if the window
+        // or screen is gone.
+        let (item, window): (GraphicsCaptureItem, _) = unsafe {
+            match target {
+                Target::Window(window) => {
+                    let window = HWND(window.handle as *mut _);
+                    (interop.CreateForWindow(window)?, Some(window))
+                }
+                Target::Screen(screen) => {
+                    let monitor = HMONITOR(screen.handle as *mut _);
+                    (interop.CreateForMonitor(monitor)?, None)
+                }
+            }
+        };
 
         let closed = Arc::new(AtomicBool::new(false));
         let on_close = closed.clone();
@@ -116,18 +135,18 @@ impl CaptureSession {
             pool,
             session,
             _item: item,
-            window: HWND(window.handle as *mut _),
+            window,
             frame_ready,
             closed,
             pool_size,
         })
     }
 
-    /// Whether the window has been closed. No more frames will come.
+    /// Whether the window has been closed or the screen disconnected. No more frames will come.
     pub fn is_closed(&self) -> bool {
         // SAFETY: this accepts any handle, including one that is gone.
-        let exists = unsafe { IsWindow(Some(self.window)) }.as_bool();
-        !exists || self.closed.load(Ordering::Relaxed)
+        let exists = |window| unsafe { IsWindow(Some(window)) }.as_bool();
+        !self.window.is_none_or(exists) || self.closed.load(Ordering::Relaxed)
     }
 
     /// The size of the window's picture. After a resize this can change before

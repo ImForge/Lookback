@@ -14,9 +14,11 @@ use std::{
 };
 
 use anyhow::bail;
+use lookback_capture::list_screens;
 use lookback_config::Config;
+use lookback_detect::{Games, open_programs};
 use lookback_storage::Library;
-use lookback_ui::{Picture, Status, System, TITLE, Window};
+use lookback_ui::{Picture, Program, Status, System, TITLE, Window};
 use windows::{
     Win32::UI::{
         Shell::{
@@ -30,7 +32,7 @@ use windows::{
     core::{HSTRING, PCWSTR},
 };
 
-use crate::{cli, files::Files, frame, library, thumbnail, tray};
+use crate::{cli, files::Files, frame, library, session::screen_name, thumbnail, tray};
 
 /// Opens the window, or brings it to the front.
 pub fn open(files: &Files) -> anyhow::Result<()> {
@@ -143,6 +145,28 @@ impl System for Outside {
 
     fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture> {
         frame::make
+    }
+
+    fn screens(&self) -> Vec<String> {
+        let screens = list_screens().unwrap_or_default();
+        let names = screens.iter().enumerate();
+        names.map(|(i, screen)| screen_name(i, screen)).collect()
+    }
+
+    fn open_programs(&self) -> Vec<Program> {
+        let Ok(games) = Games::load(&self.files.games) else {
+            return Vec::new();
+        };
+        let programs = open_programs(&games).unwrap_or_default().into_iter();
+        // The part of Lookback next to the clock is another process.
+        let programs = programs.filter(|(title, _)| title != TITLE);
+        programs
+            .map(|(title, exe)| Program { title, exe })
+            .collect()
+    }
+
+    fn add_game(&self, name: &str, exe: &str) -> Result<(), String> {
+        Games::add(&self.files.games, name, exe).map_err(|error| error.to_string())
     }
 
     fn games_file(&self) -> PathBuf {

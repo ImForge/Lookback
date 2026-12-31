@@ -1,18 +1,22 @@
 use std::path::PathBuf;
 
-use lookback_capture::find_window;
+use lookback_capture::{Target, find_window};
 use lookback_config::{Config, Length};
 
 use crate::{
     hotkeys::{Hotkeys, wait_for_messages},
-    session::{save_clip, start},
+    session::{find_screen, save_clip, start},
 };
 
 /// Everything but the title comes from the settings file unless given here.
 #[derive(clap::Args)]
 pub struct Options {
     /// Any part of the window's title; upper and lower case are the same
-    title: String,
+    #[arg(required_unless_present = "screen")]
+    title: Option<String>,
+    /// Record this whole screen instead of a window; 1 is the main screen
+    #[arg(long, conflicts_with = "title")]
+    screen: Option<usize>,
     /// How many seconds a clip lasts
     #[arg(short, long, value_parser = clap::value_parser!(u64).range(1..=600))]
     seconds: Option<u64>,
@@ -66,16 +70,22 @@ impl Options {
     }
 }
 
-/// Records one window until it closes.
+/// Records one window until it closes, or one screen.
 pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
     options.apply(&mut config);
     let mut hotkeys = Hotkeys::new()?;
     for length in &config.clip.lengths {
         hotkeys.add(length)?;
     }
-    let window = find_window(&options.title)?;
-    let recorder = start(&window, &config)?;
-    println!("Recording \"{}\". Press Ctrl+C here to quit.", window.title);
+    let (name, target) = match options.screen {
+        Some(number) => (format!("Screen {number}"), find_screen(number)?),
+        None => {
+            let window = find_window(options.title.as_deref().unwrap_or_default())?;
+            (window.title.clone(), Target::Window(window))
+        }
+    };
+    let recorder = start(&target, &config)?;
+    println!("Recording \"{name}\". Press Ctrl+C here to quit.");
     for Length { seconds, hotkey } in &config.clip.lengths {
         println!("{hotkey} saves the last {seconds} seconds.");
     }
@@ -84,7 +94,7 @@ pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
         wait_for_messages();
         for seconds in hotkeys.pressed() {
             // A failed save must not end the recording.
-            match save_clip(&recorder, &config, &window.title, seconds) {
+            match save_clip(&recorder, &config, &name, seconds) {
                 Ok(saved) => {
                     println!(
                         "Saved {:.1} seconds ({} MB) to {}",

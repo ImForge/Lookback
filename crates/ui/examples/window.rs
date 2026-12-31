@@ -11,7 +11,7 @@ use lookback_buffer::Packet;
 use lookback_config::Config;
 use lookback_mux::{Video, write_mp4};
 use lookback_storage::{Details, Library, Rules};
-use lookback_ui::{Picture, Status, System, Window, show};
+use lookback_ui::{Picture, Program, Status, System, Window, show};
 
 struct Example(PathBuf);
 
@@ -76,6 +76,23 @@ impl System for Example {
                 rgba: [light, light / 2 + 40, 90, 255].repeat(320 * 180),
             })
         }
+    }
+    fn screens(&self) -> Vec<String> {
+        vec![
+            "Screen 1 (1920 x 1080)".into(),
+            "Screen 2 (1280 x 1024)".into(),
+        ]
+    }
+    fn open_programs(&self) -> Vec<Program> {
+        [("My little game 0.3", "little.exe"), ("Notes", "notes.exe")]
+            .map(|(title, exe)| Program {
+                title: title.into(),
+                exe: exe.into(),
+            })
+            .into()
+    }
+    fn add_game(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
     }
     fn games_file(&self) -> PathBuf {
         self.0.join("games.toml")

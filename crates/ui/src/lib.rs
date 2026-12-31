@@ -6,6 +6,7 @@
 
 mod clips;
 mod cut;
+mod games;
 mod keys;
 mod settings;
 mod theme;
@@ -47,9 +48,24 @@ pub trait System {
     fn thumbnailer(&self) -> fn(&Path) -> Option<Picture>;
     /// Makes a picture of one moment in a video. This is slow too.
     fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture>;
+    /// The names of the connected screens, the main one first.
+    fn screens(&self) -> Vec<String>;
+    /// Open programs that are not in the list of games.
+    fn open_programs(&self) -> Vec<Program>;
+    /// Adds a program to the person's own list of games.
+    fn add_game(&self, name: &str, exe: &str) -> Result<(), String>;
     /// The person's own list of games, and the folder with logs.
     fn games_file(&self) -> PathBuf;
     fn logs_folder(&self) -> PathBuf;
+}
+
+/// A program with an open window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    /// The title of its window.
+    pub title: String,
+    /// The name of its file, such as `game.exe`.
+    pub exe: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
