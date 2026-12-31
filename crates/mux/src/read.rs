@@ -88,12 +88,14 @@ impl Movie {
     }
 }
 
-/// Where a clip can begin, and how long it is.
+/// Where a clip can begin, how long it is and what sound it has.
 #[derive(Debug, PartialEq)]
 pub struct Starts {
     /// The time of each keyframe, counted from the start of the clip.
     pub times: Vec<Duration>,
     pub length: Duration,
+    /// The names of the sound tracks.
+    pub sound: Vec<String>,
 }
 
 impl Starts {
@@ -122,6 +124,11 @@ fn starts(index: &[u8]) -> Option<Starts> {
     Some(Starts {
         times: keyframes.map(|sample| video.time(sample.start)).collect(),
         length: video.time(last.start + last.duration),
+        sound: tracks
+            .iter()
+            .filter(|track| &track.kind == b"soun")
+            .map(|track| track.name.clone())
+            .collect(),
     })
 }
 

@@ -11,7 +11,7 @@ use lookback_buffer::Packet;
 use lookback_config::Config;
 use lookback_mux::{Video, write_mp4};
 use lookback_storage::{Details, Library, Rules};
-use lookback_ui::{Picture, Program, Status, System, Window, show};
+use lookback_ui::{Picture, Program, Shrink, Status, System, Window, show};
 
 struct Example(PathBuf);
 
@@ -75,6 +75,17 @@ impl System for Example {
                 height: 180,
                 rgba: [light, light / 2 + 40, 90, 255].repeat(320 * 180),
             })
+        }
+    }
+    fn shrinker(&self) -> Shrink {
+        |_, _, _, progress| {
+            for part in 0..100 {
+                if !progress(part as f32 / 100.0) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err("This is only an example.".to_owned())
         }
     }
     fn screens(&self) -> Vec<String> {

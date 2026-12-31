@@ -71,6 +71,10 @@ The same page has keys that turn the microphone in your clips off and on, or tha
 
 Choose "Cut" in the menu below a clip to keep only the best part. The two pictures show the first and last moment that stay. The result is a new clip, and the first one stays as it is. Nothing is compressed again, so this takes a moment and loses no quality.
 
+## Sharing clips
+
+Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the microphone mixed into the PC's sound, because most apps only play one track. Lookback uploads nothing: it shows you the file, and you send it wherever you like.
+
 ## Limits
 
 A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture. Lookback warns you when a game stays black.

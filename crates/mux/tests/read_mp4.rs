@@ -87,6 +87,7 @@ fn the_index_alone_tells_where_a_clip_can_begin() {
     let starts = Starts::read(Cursor::new(clip())).unwrap();
     assert_eq!(starts.times, [0, 1, 2, 3, 4].map(Duration::from_secs));
     assert_eq!(millis(starts.length), 5000);
+    assert_eq!(starts.sound, ["PC sound"]);
     assert!(Starts::read(Cursor::new([0; 64])).is_err());
 }
 

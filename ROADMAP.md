@@ -10,7 +10,7 @@
 
 In this order, unless someone needs a later one badly:
 
-- Shrink a clip to a size that chat apps accept
+- Save a clip as a GIF
 - Record a whole session, with a start and a stop
 - HDR
 - Updates from inside Lookback, and a version that keeps its settings next to it

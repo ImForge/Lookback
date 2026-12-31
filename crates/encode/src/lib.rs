@@ -13,7 +13,7 @@ use std::time::Duration;
 use lookback_buffer::Packet;
 use lookback_capture::GpuFrame;
 
-pub use win::{AacEncoder, MediaFoundation, SAMPLES_PER_BLOCK};
+pub use win::{AacEncoder, MediaFoundation, SAMPLES_PER_BLOCK, length, shrink};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -25,6 +25,12 @@ pub enum Error {
 
     #[error("the encoder stopped responding")]
     Stuck,
+
+    #[error("the clip is too long for a file this small; cut it first, or choose a larger size")]
+    TooLong,
+
+    #[error("stopped")]
+    Cancelled,
 
     #[error(transparent)]
     Capture(#[from] lookback_capture::Error),

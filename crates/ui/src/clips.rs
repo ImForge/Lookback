@@ -19,6 +19,7 @@ use lookback_storage::{Clip, size_text};
 use crate::{
     Picture, System,
     cut::Cut,
+    export::Export,
     settings::Settings,
     theme::{self, AMBER, CARD, FAINT, LINE},
 };
@@ -41,6 +42,7 @@ pub struct Clips {
     pictures: Pictures,
     renaming: Option<Renaming>,
     cut: Option<Cut>,
+    export: Option<Export>,
 }
 
 struct Renaming {
@@ -56,6 +58,7 @@ enum Action {
     Favorite(bool),
     AskForName,
     Cut,
+    Export,
     Delete,
 }
 
@@ -70,6 +73,7 @@ impl Clips {
             pictures: Pictures::new(thumbnailer),
             renaming: None,
             cut: None,
+            export: None,
         }
     }
 
@@ -162,6 +166,13 @@ impl Clips {
             self.load(system, config);
             result = result.and(done);
         }
+        if let Some(export) = &mut self.export
+            && let Some(done) = export.show(ui.ctx(), system, config)
+        {
+            self.export = None;
+            self.load(system, config);
+            result = result.and(done);
+        }
         result.and(self.ask_for_name(ui.ctx(), system, config))
     }
 
@@ -236,6 +247,10 @@ impl Clips {
             }
             Action::Cut => {
                 self.cut = Some(Cut::new(clip, system.frame_maker())?);
+                Ok(())
+            }
+            Action::Export => {
+                self.export = Some(Export::new(clip));
                 Ok(())
             }
             Action::Delete => {
@@ -420,9 +435,13 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
             }
         }
         let more = ui.menu_button("...", |ui| {
-            if clip.details.is_some() && ui.button("Cut").clicked() {
-                action = Some(Action::Cut);
-                ui.close();
+            if clip.details.is_some() {
+                for (text, choice) in [("Cut", Action::Cut), ("Share", Action::Export)] {
+                    if ui.button(text).clicked() {
+                        action = Some(choice);
+                        ui.close();
+                    }
+                }
             }
             for (text, choice) in [
                 ("Rename", Action::AskForName),

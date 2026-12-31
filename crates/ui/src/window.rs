@@ -209,7 +209,7 @@ pub(crate) mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::{Picture, Program};
+    use crate::{Picture, Program, Shrink};
 
     /// Remembers what the window asked for.
     #[derive(Clone)]
@@ -272,6 +272,13 @@ pub(crate) mod tests {
         }
         fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture> {
             |_, _| None
+        }
+        fn shrinker(&self) -> Shrink {
+            |from, to, max_bytes, progress| {
+                assert!(progress(0.5));
+                let bytes = fs::read(from).unwrap();
+                fs::write(to, &bytes[..max_bytes as usize]).map_err(|e| e.to_string())
+            }
         }
         fn screens(&self) -> Vec<String> {
             vec![
@@ -440,6 +447,32 @@ pub(crate) mod tests {
         assert_eq!(movie.video.len(), 30);
         assert_eq!(movie.video[0].data[5], 10);
         assert!(fs::read(boss).unwrap() == before, "the first clip stays");
+    }
+
+    #[test]
+    fn a_smaller_copy_can_be_made() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "More for boss");
+        click(&mut window, "Share");
+        window.get_by_label_contains("you can share it as it is");
+        click(&mut window, "Cancel");
+
+        let boss = fake.folder.path().join("Hades").join("boss.mp4");
+        fs::write(&boss, vec![0; 11_000_000]).unwrap();
+        std::thread::sleep(LOOK_EVERY);
+        window.run_steps(4);
+        click(&mut window, "More for boss");
+        click(&mut window, "Share");
+        click(&mut window, "Make the copy");
+        for _ in 0..100 {
+            window.run_steps(1);
+            if window.query_by_label("boss (10 MB)").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        window.get_by_label("boss (10 MB)");
+        assert_eq!(*fake.asked.borrow(), ["show boss (10 MB).mp4"]);
     }
 
     #[test]

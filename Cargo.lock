@@ -2174,6 +2174,8 @@ dependencies = [
  "lookback-capture",
  "lookback-config",
  "lookback-detect",
+ "lookback-encode",
+ "lookback-mux",
  "lookback-recorder",
  "lookback-storage",
  "lookback-ui",
@@ -2240,6 +2242,7 @@ version = "0.1.0"
 dependencies = [
  "lookback-buffer",
  "lookback-capture",
+ "tempfile",
  "thiserror 2.0.28",
  "tracing",
  "windows 0.101.0",

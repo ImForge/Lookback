@@ -41,7 +41,7 @@ pub enum Error {
     #[error("clips over 4 GB are not supported")]
     TooLarge,
 
-    #[error("this video was not made by Lookback, or it is damaged")]
+    #[error("this video is damaged, or not laid out like the clips that Lookback records")]
     Unknown,
 
     #[error("could not write the clip: {0}")]

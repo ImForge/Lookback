@@ -6,6 +6,7 @@
 
 mod clips;
 mod cut;
+mod export;
 mod games;
 mod keys;
 mod settings;
@@ -25,6 +26,10 @@ pub use window::Window;
 
 /// The title of the window.
 pub const TITLE: &str = "Lookback: clips and settings";
+
+/// Makes a copy of the first video at the second path that takes at most some
+/// bytes. It tells which part is done, and stops when it hears false.
+pub type Shrink = fn(&Path, &Path, u64, &mut dyn FnMut(f32) -> bool) -> Result<(), String>;
 
 /// What the window asks of the rest of Lookback and of Windows. Errors are
 /// texts for the person.
@@ -48,6 +53,8 @@ pub trait System {
     fn thumbnailer(&self) -> fn(&Path) -> Option<Picture>;
     /// Makes a picture of one moment in a video. This is slow too.
     fn frame_maker(&self) -> fn(&Path, Duration) -> Option<Picture>;
+    /// This is slow, so the window calls it from a thread of its own.
+    fn shrinker(&self) -> Shrink;
     /// The names of the connected screens, the main one first.
     fn screens(&self) -> Vec<String>;
     /// Open programs that are not in the list of games.

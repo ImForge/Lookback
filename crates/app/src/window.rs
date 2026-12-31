@@ -17,8 +17,9 @@ use anyhow::bail;
 use lookback_capture::list_screens;
 use lookback_config::Config;
 use lookback_detect::{Games, open_programs};
+use lookback_mux::Starts;
 use lookback_storage::Library;
-use lookback_ui::{Picture, Program, Status, System, TITLE, Window};
+use lookback_ui::{Picture, Program, Shrink, Status, System, TITLE, Window};
 use windows::{
     Win32::UI::{
         Shell::{
@@ -147,6 +148,10 @@ impl System for Outside {
         frame::make
     }
 
+    fn shrinker(&self) -> Shrink {
+        shrink
+    }
+
     fn screens(&self) -> Vec<String> {
         let screens = list_screens().unwrap_or_default();
         let names = screens.iter().enumerate();
@@ -182,6 +187,29 @@ impl System for Outside {
     fn logs_folder(&self) -> PathBuf {
         self.files.logs.clone()
     }
+}
+
+fn shrink(
+    clip: &Path,
+    copy: &Path,
+    max_bytes: u64,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<(), String> {
+    // The other tracks hold parts of the PC's sound a second time.
+    let wanted = ["PC sound", "Microphone"];
+    let sound = fs::File::open(clip)
+        .ok()
+        .and_then(|file| Starts::read(file).ok())
+        .map_or_else(
+            || vec![0],
+            |about| {
+                let names = about.sound.iter().enumerate();
+                let names = names.filter(|(_, name)| wanted.contains(&name.as_str()));
+                names.map(|(track, _)| track).collect()
+            },
+        );
+    lookback_encode::shrink(clip, &sound, copy, max_bytes, progress)
+        .map_err(|error| error.to_string())
 }
 
 /// Opens a file or folder in the program that Windows uses for it.
