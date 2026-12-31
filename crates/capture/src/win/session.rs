@@ -237,6 +237,26 @@ impl GpuFrame {
         self.read(|data, row_pitch| Image::from_bgra(self.width, self.height, row_pitch, data))?
     }
 
+    /// Whether the picture is completely black, judged by a few rows of it.
+    pub fn is_black(&self) -> Result<bool> {
+        const ROWS: u32 = 9;
+        // Nearly black counts too, because some games never draw pure black.
+        const DARKEST: u8 = 4;
+        let size = (self.width, self.height);
+        let row_bytes = self.width as usize * 4;
+        self.gpu
+            .read_some_rows(&self.texture, size, ROWS, |data, row_pitch| {
+                data.chunks(row_pitch).all(|row| {
+                    // The fourth byte of a pixel is not a colour.
+                    row[..row_bytes.min(row.len())]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .all(|pixel| pixel[..3].iter().all(|&value| value <= DARKEST))
+                })
+            })
+    }
+
     /// Passes the frame's bytes to `use_bytes`, together with the number of
     /// bytes from one row to the next. Pixels are blue, green, red, alpha.
     /// Slow for the same reason as [`to_image`](Self::to_image).

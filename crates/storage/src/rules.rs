@@ -37,9 +37,9 @@ pub struct Plan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error(
-        "storage is full ({} of {} GB used); free some space or raise the limit",
-        gb(*used),
-        gb(*max)
+        "storage is full ({} of {} used); free some space or raise the limit",
+        size_text(*used),
+        size_text(*max)
     )]
     Full { used: u64, max: u64 },
 
@@ -49,10 +49,10 @@ pub enum Refusal {
     )]
     Protected,
 
-    #[error("the clip is larger than the whole storage limit of {} GB", gb(*max))]
+    #[error("the clip is larger than the whole storage limit of {}", size_text(*max))]
     LargerThanLimit { max: u64 },
 
-    #[error("the disk is nearly full (only {} GB free)", gb(*free))]
+    #[error("the disk is nearly full (only {} free)", size_text(*free))]
     DiskNearlyFull { free: u64 },
 }
 
@@ -107,8 +107,13 @@ pub fn decide(rules: &Rules, clips: &[Stored], free: u64, bytes: u64) -> Result<
     })
 }
 
-fn gb(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / 1e9)
+/// Such as "4.2 GB", or "870 MB" for less than a gigabyte.
+pub fn size_text(bytes: u64) -> String {
+    if bytes < 1_000_000_000 {
+        format!("{} MB", bytes.div_ceil(1_000_000))
+    } else {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    }
 }
 
 #[cfg(test)]
@@ -165,7 +170,7 @@ mod tests {
         assert_eq!(decide(&RULES, &[clip(95, 1)], PLENTY, 10), Err(full));
         assert_eq!(
             full.to_string(),
-            "storage is full (0.0 of 0.0 GB used); free some space or raise the limit"
+            "storage is full (1 MB of 1 MB used); free some space or raise the limit"
         );
     }
 

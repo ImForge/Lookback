@@ -8,11 +8,6 @@ fn main() -> Result<(), String> {
     let path = std::env::temp_dir().join("lookback-example/config.toml");
     let config = Config::load(&path).map_err(|error| error.to_string())?;
     let folder = "C:\\Users\\you\\Videos\\Lookback".into();
-    show(Settings::new(
-        config,
-        false,
-        folder,
-        4_200_000_000,
-        |_, _| Ok(()),
-    ))
+    let settings = Settings::new(config, false, folder, 4_200_000_000, |_, _| Ok(()));
+    show(settings, vec![255; 16 * 16 * 4], 16)
 }

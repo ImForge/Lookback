@@ -16,6 +16,13 @@ const RED: Color32 = Color32::from_rgb(220, 70, 60);
 const AMBER: Color32 = Color32::from_rgb(215, 145, 30);
 const GREEN: Color32 = Color32::from_rgb(50, 150, 90);
 
+/// Name, largest height, frames per second and megabits per second.
+const PRESETS: [(&str, u32, u32, u32); 3] = [
+    ("Small files", 720, 30, 8),
+    ("Balanced", 1080, 60, 20),
+    ("High quality", 1440, 60, 40),
+];
+
 type Save = Box<dyn FnMut(&Config, bool) -> Result<(), String>>;
 
 /// The settings window and what it shows.
@@ -176,7 +183,9 @@ impl Settings {
         } else {
             GREEN
         };
-        let text = format!("{used:.1} of {max:.1} GB used");
+        // With one decimal, a small limit would look full too early.
+        let decimals = if max < 1.0 { 2 } else { 1 };
+        let text = format!("{used:.decimals$} of {max:.decimals$} GB used");
         ui.add(
             ProgressBar::new(part.min(1.0) as f32)
                 .fill(colour)
@@ -236,6 +245,27 @@ impl Settings {
     fn video(&mut self, ui: &mut Ui) {
         let seconds = self.config.longest_clip();
         let capture = &mut self.config.capture;
+        ui.horizontal(|ui| {
+            for (name, height, fps, mbps) in PRESETS {
+                let now = (capture.max_height, capture.fps, capture.bitrate_mbps);
+                let chosen = now == (height, fps, mbps);
+                if ui.selectable_label(chosen, name).clicked() {
+                    (capture.max_height, capture.fps, capture.bitrate_mbps) = (height, fps, mbps);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let label = ui.label("Largest size");
+            ComboBox::from_id_salt("size")
+                .selected_text(size_name(capture.max_height))
+                .show_ui(ui, |ui| {
+                    for height in [720, 1080, 1440, 2160] {
+                        ui.selectable_value(&mut capture.max_height, height, size_name(height));
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        });
         ui.horizontal(|ui| {
             let label = ui.label("Frames per second");
             ComboBox::from_id_salt("fps")
@@ -302,6 +332,13 @@ impl App for Settings {
     }
 }
 
+fn size_name(height: u32) -> String {
+    match height {
+        2160 => "4K (2160p)".to_owned(),
+        height => format!("{height}p"),
+    }
+}
+
 /// The sizes that egui starts with are small for reading.
 pub(crate) fn set_style(context: &Context) {
     context.all_styles_mut(|style| {
@@ -341,7 +378,7 @@ fn heading(ui: &mut Ui, text: &str) {
 }
 
 fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).weak().small());
+    ui.label(RichText::new(text).small());
 }
 
 #[cfg(test)]
@@ -401,6 +438,18 @@ mod tests {
         assert_eq!(lengths, ["Alt+F9", "Ctrl+Shift+F11"]);
         assert_eq!(config.clip.lengths[1].seconds, 60);
         window.get_by_label("Saved. Lookback uses them right away.");
+    }
+
+    #[test]
+    fn a_preset_sets_size_speed_and_quality() {
+        let (mut window, saved) = window(Ok(()));
+        click(&mut window, "Small files");
+        click(&mut window, "Save");
+        let capture = saved.borrow()[0].0.capture.clone();
+        assert_eq!(
+            (capture.max_height, capture.fps, capture.bitrate_mbps),
+            (720, 30, 8)
+        );
     }
 
     #[test]

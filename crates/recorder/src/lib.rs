@@ -52,6 +52,8 @@ pub struct Settings {
     pub length: Duration,
     pub fps: u32,
     pub bits_per_second: u32,
+    /// Taller pictures are made smaller.
+    pub max_height: u32,
     pub cursor: bool,
     /// Record everything that plays on the PC.
     pub pc_sound: bool,
@@ -131,6 +133,7 @@ struct Shared {
     recording: Mutex<Recording>,
     stop: AtomicBool,
     size_changed: AtomicBool,
+    only_black: AtomicBool,
 }
 
 struct Recording {
@@ -184,6 +187,7 @@ impl Recorder {
             }),
             stop: AtomicBool::new(false),
             size_changed: AtomicBool::new(false),
+            only_black: AtomicBool::new(false),
         });
 
         let clock = Clock::start();
@@ -237,6 +241,13 @@ impl Recorder {
     /// gets the right size.
     pub fn size_changed(&self) -> bool {
         self.shared.size_changed.load(Ordering::Relaxed)
+    }
+
+    /// Whether the window has only shown black for a while since recording
+    /// started. Games in exclusive full screen can look like that to Windows'
+    /// capture.
+    pub fn only_black(&self) -> bool {
+        self.shared.only_black.load(Ordering::Relaxed)
     }
 
     /// Takes the last moments out of memory, up to [`Settings::length`]. This

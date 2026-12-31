@@ -7,7 +7,7 @@
 mod keys;
 mod settings;
 
-use eframe::egui::{Vec2, ViewportBuilder};
+use eframe::egui::{IconData, Vec2, ViewportBuilder};
 
 pub use settings::Settings;
 
@@ -15,11 +15,21 @@ pub use settings::Settings;
 pub const TITLE: &str = "Lookback settings";
 
 /// Shows the window until the person closes it.
-pub fn show(settings: Settings) -> Result<(), String> {
+///
+/// `icon` holds red, green, blue and alpha for `icon_size` x `icon_size` pixels.
+pub fn show(settings: Settings, icon: Vec<u8>, icon_size: u32) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size(Vec2::new(520.0, 720.0))
+            .with_icon(IconData {
+                rgba: icon,
+                width: icon_size,
+                height: icon_size,
+            })
+            .with_inner_size(Vec2::new(520.0, 640.0))
             .with_min_inner_size(Vec2::new(420.0, 320.0)),
+        // Windows may otherwise put the bottom, with the Save button, below the
+        // edge of the screen.
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(

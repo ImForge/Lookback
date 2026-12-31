@@ -7,7 +7,7 @@ mod library;
 mod rules;
 
 pub use library::{Clip, Details, Library};
-pub use rules::{Plan, Refusal, Rules, Stored, decide};
+pub use rules::{Plan, Refusal, Rules, Stored, decide, size_text};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

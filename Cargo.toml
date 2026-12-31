@@ -27,6 +27,7 @@ lookback-ui = { path = "crates/ui" }
 anyhow = "1"
 directories = "6"
 global-hotkey = "0.11"
+criterion = { version = "0.6", default-features = false }
 clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "x11"] }
 egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
@@ -45,6 +46,13 @@ tray-icon = "0.29"
 rfd = "0.18"
 windows = "0.101"
 windows-registry = "0.101"
+winresource = "0.1"
+
+# What people download: smaller and faster, but slower to build.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

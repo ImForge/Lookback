@@ -29,6 +29,8 @@ cargo run --release -p lookback -- record "notepad"
 
 The icon is grey while Lookback waits for a game, and red while it records one. Ctrl+Shift+F10 then saves the last 30 seconds. Click the icon to save a clip with the mouse, mark the last clip as a favorite, or open the settings.
 
+The commands print into the window you typed them in, but PowerShell does not wait for them when you start `lookback.exe` yourself. Add `| Out-Host` to make it wait, as in `lookback clips | Out-Host`.
+
 Clips have the PC's sound. Turn on the microphone in the settings, or add `--mic` to `record`, to record your voice too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
 
 Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --help` lists options for a single run.
@@ -54,7 +56,7 @@ All clips together may use 5 GB by default. When a clip does not fit, Lookback r
 
 ## Limits
 
-A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture.
+A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture. Lookback warns you when a game stays black.
 
 Windows can hide notifications while you play in full screen. The short sound still tells you: two rising notes when a clip is saved, two falling notes when something is wrong.
 
@@ -81,6 +83,8 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | `crates/app` | The `lookback` program: tray icon, hotkeys, notifications and commands |
 
 ## Working on it
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how the parts fit together and how to add a game. [ROADMAP.md](ROADMAP.md) lists what is planned.
 
 These are the same checks that run on GitHub for every push:
 

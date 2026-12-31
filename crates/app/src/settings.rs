@@ -13,7 +13,7 @@ use lookback_config::Config;
 use lookback_ui::Settings;
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow};
 
-use crate::{autostart, files::Files, library};
+use crate::{autostart, files::Files, library, tray::PICTURE_SIZE};
 
 /// The settings window, from the side of the tray icon.
 #[derive(Default)]
@@ -67,5 +67,6 @@ pub fn show(files: &Files) -> anyhow::Result<()> {
             save().map_err(|error| format!("{error:#}"))
         },
     );
-    lookback_ui::show(settings).map_err(anyhow::Error::msg)
+    lookback_ui::show(settings, crate::tray::window_picture(), PICTURE_SIZE)
+        .map_err(anyhow::Error::msg)
 }

@@ -1,0 +1,63 @@
+name: Release
+
+# A tag such as v1.0.0 builds the program and prepares a release as a draft,
+# so that a person can check it and press Publish. Pull requests only build it,
+# to notice problems early. Download that build from the workflow's page.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(cargo pkgid -p lookback | sed 's/.*[#@]//')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - name: Build
+        run: cargo build --release --locked -p lookback
+      - name: Collect the program and its checksum
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/lookback.exe dist/
+          cd dist
+          sha256sum --text lookback.exe | tee lookback.exe.sha256
+          ls -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lookback-windows
+          path: dist
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lookback-windows
+          path: dist
+      - name: Prepare the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes --title "Lookback $GITHUB_REF_NAME"

@@ -2,6 +2,7 @@
 
 use anyhow::Context;
 use lookback_config::Length;
+use lookback_storage::size_text;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{
@@ -118,9 +119,9 @@ impl Tray {
             return Ok(());
         };
         self.storage.set_text(format!(
-            "Storage: {:.1} of {:.1} GB used",
-            usage.bytes as f64 / 1e9,
-            usage.max_bytes as f64 / 1e9
+            "Storage: {} of {} used",
+            size_text(usage.bytes),
+            size_text(usage.max_bytes)
         ));
         self.storage.set_icon(Some(usage_picture(usage)?));
         self.favorite
@@ -166,6 +167,10 @@ impl Tray {
     }
 }
 
+/// Width and height in pixels.
+pub const PICTURE_SIZE: u32 = 32;
+
+const BLUE: [u8; 3] = [60, 105, 215];
 const GREY: [u8; 3] = [100, 110, 125];
 const RED: [u8; 3] = [215, 60, 55];
 const AMBER: [u8; 3] = [225, 150, 30];
@@ -175,15 +180,25 @@ const WHITE: [u8; 3] = [255, 255, 255];
 /// A disc with an arrow that points back. It is red while recording.
 fn tray_picture(recording: bool) -> anyhow::Result<Icon> {
     let disc = if recording { RED } else { GREY };
-    let pixels = draw(32, |x, y| {
+    let pixels = picture(disc);
+    Ok(Icon::from_rgba(pixels, PICTURE_SIZE, PICTURE_SIZE)?)
+}
+
+/// The same picture for the settings window, in the colour of the program's
+/// own icon.
+pub fn window_picture() -> Vec<u8> {
+    picture(BLUE)
+}
+
+fn picture(disc: [u8; 3]) -> Vec<u8> {
+    draw(PICTURE_SIZE, |x, y| {
         let (dx, dy) = (x - 0.5, y - 0.5);
         if dx * dx + dy * dy > 0.23 {
             return None;
         }
         let arrow = (0.27..0.66).contains(&x) && dy.abs() < (x - 0.27) * 0.62;
         Some(if arrow { WHITE } else { disc })
-    });
-    Ok(Icon::from_rgba(pixels, 32, 32)?)
+    })
 }
 
 /// A small meter that fills up from the bottom.

@@ -23,6 +23,9 @@ fps = 60
 # Video quality, from 1 to 200. Higher looks better, but clips take up more
 # space on the disk and in memory.
 bitrate_mbps = 20
+# The largest height of the video in pixels, from 240 to 2160. Taller pictures
+# are made smaller, which needs less quality to look good.
+max_height = 1080
 # Show the mouse cursor in clips.
 cursor = true
 

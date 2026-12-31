@@ -22,6 +22,9 @@ pub struct Options {
     /// Video quality in megabits per second; higher looks better and uses more memory
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
     bitrate: Option<u32>,
+    /// The largest height of the video in pixels; taller windows are made smaller
+    #[arg(long, value_parser = clap::value_parser!(u32).range(240..=2160))]
+    max_height: Option<u32>,
     /// The keys that save a clip, such as Ctrl+Shift+F10
     #[arg(long)]
     hotkey: Option<String>,
@@ -54,6 +57,7 @@ impl Options {
             config.clip.lengths = vec![length];
         }
         replace(&mut config.capture.fps, &self.fps);
+        replace(&mut config.capture.max_height, &self.max_height);
         replace(&mut config.capture.bitrate_mbps, &self.bitrate);
         replace(&mut config.storage.folder, &self.output);
         config.capture.cursor &= !self.no_cursor;

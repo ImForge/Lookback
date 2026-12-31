@@ -43,3 +43,6 @@ windows-registry.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 tempfile.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

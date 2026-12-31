@@ -14,3 +14,13 @@ workspace = true
 [dependencies]
 lookback-buffer.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "save_clip"
+harness = false
+
+[lib]
+bench = false

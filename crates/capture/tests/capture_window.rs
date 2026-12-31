@@ -17,11 +17,9 @@ fn captured_window_has_the_right_colour() {
     let options = CaptureOptions { cursor: false };
     let mut session = CaptureSession::start(&gpu, &window, options).unwrap();
 
-    let image = session
-        .next_frame(Duration::from_secs(10))
-        .unwrap()
-        .to_image()
-        .unwrap();
+    let frame = session.next_frame(Duration::from_secs(10)).unwrap();
+    assert!(!frame.is_black().unwrap());
+    let image = frame.to_image().unwrap();
 
     // Windows adds invisible resize borders, so only check the rough size.
     assert!((300..=400).contains(&image.width()), "{}", image.width());

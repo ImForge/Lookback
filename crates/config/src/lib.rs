@@ -56,6 +56,7 @@ pub struct Storage {
 pub struct Capture {
     pub fps: u32,
     pub bitrate_mbps: u32,
+    pub max_height: u32,
     pub cursor: bool,
 }
 
@@ -186,6 +187,10 @@ impl Config {
         }
         let gb = |value: f64| (0.0..=1_000_000.0).contains(&value);
         for (valid, problem) in [
+            (
+                (240..=2160).contains(&self.capture.max_height),
+                "max_height must be from 240 to 2160",
+            ),
             (
                 gb(self.storage.max_storage_gb),
                 "max_storage_gb must be from 0 to 1000000",

@@ -78,6 +78,8 @@ struct Watcher {
     look_at: Instant,
     /// The game that could not be recorded, to report that only once.
     failed: Option<String>,
+    /// The same for a game that only gives a black picture.
+    black: Option<String>,
 }
 
 impl Watcher {
@@ -92,6 +94,7 @@ impl Watcher {
             recording: None,
             look_at: Instant::now(),
             failed: None,
+            black: None,
             files,
             config,
             games,
@@ -175,6 +178,13 @@ impl Watcher {
         };
         if recording.recorder.is_running() {
             if !recording.recorder.size_changed() {
+                if recording.recorder.only_black() && self.black.as_ref() != Some(&recording.game) {
+                    let game = recording.game.clone();
+                    let text = "Clips of it will be black too. Choose borderless or windowed \
+                                mode in the game's video settings.";
+                    self.problem(&format!("{game} gives a black picture"), text);
+                    self.black = Some(game);
+                }
                 return;
             }
             tracing::info!(
@@ -201,6 +211,7 @@ impl Watcher {
         }
         let Some((game, window)) = find_running(&self.games)? else {
             self.failed = None;
+            self.black = None;
             return Ok(());
         };
         match start(&window, &self.config) {

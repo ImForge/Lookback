@@ -141,6 +141,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         length: Duration::from_secs(2),
         fps: FPS,
         bits_per_second: 4_000_000,
+        max_height: 2160,
         cursor: false,
         pc_sound: true,
         microphone: false,

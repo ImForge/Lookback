@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use lookback_config::Config;
-use lookback_storage::{Library, Rules};
+use lookback_storage::{Library, Rules, size_text};
 
 const GB: f64 = 1e9;
 
@@ -39,10 +39,10 @@ pub fn list(config: &Config) -> anyhow::Result<()> {
     }
     let used: u64 = clips.iter().map(|clip| clip.bytes).sum();
     println!(
-        "{} clips use {:.1} of {:.1} GB",
+        "{} clips use {} of {}",
         clips.len(),
-        used as f64 / GB,
-        library.rules().max_bytes as f64 / GB
+        size_text(used),
+        size_text(library.rules().max_bytes)
     );
     Ok(())
 }

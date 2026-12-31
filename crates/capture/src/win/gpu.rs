@@ -92,11 +92,72 @@ impl Gpu {
         texture: &ID3D11Texture2D,
         use_bytes: impl FnOnce(&[u8], usize) -> T,
     ) -> Result<T> {
-        // The CPU cannot read a normal texture. A "staging" texture is a copy
-        // that it can read.
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc` is a valid output pointer.
         unsafe { texture.GetDesc(&mut desc) };
+        let copy = |staging: &ID3D11Texture2D| {
+            // SAFETY: both have the same size and format, which this needs.
+            unsafe { self.context.CopyResource(staging, texture) };
+        };
+        self.read_copy(desc, copy, use_bytes)
+    }
+
+    /// Like [`read_texture`](Self::read_texture), but for only `rows` rows,
+    /// spread evenly over the top left `width` x `height` pixels. Copying so
+    /// little is quick enough to do while recording.
+    pub(super) fn read_some_rows<T>(
+        &self,
+        texture: &ID3D11Texture2D,
+        (width, height): (u32, u32),
+        rows: u32,
+        use_bytes: impl FnOnce(&[u8], usize) -> T,
+    ) -> Result<T> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `desc` is a valid output pointer.
+        unsafe { texture.GetDesc(&mut desc) };
+        let (width, height) = (width.min(desc.Width), height.min(desc.Height));
+        desc.Width = width;
+        desc.Height = rows;
+        let copy = |staging: &ID3D11Texture2D| {
+            for row in 0..rows {
+                let from = height * (2 * row + 1) / (2 * rows);
+                let area = D3D11_BOX {
+                    left: 0,
+                    top: from,
+                    front: 0,
+                    right: width,
+                    bottom: from + 1,
+                    back: 1,
+                };
+                // SAFETY: the area is inside `texture`, and `staging` has the
+                // same format and room for a row of this width at `row`.
+                unsafe {
+                    self.context.CopySubresourceRegion(
+                        staging,
+                        0,
+                        0,
+                        row,
+                        0,
+                        texture,
+                        0,
+                        Some(&area),
+                    );
+                }
+            }
+        };
+        self.read_copy(desc, copy, use_bytes)
+    }
+
+    /// Lets `copy` fill a texture like `desc` that the CPU can read, and passes
+    /// its bytes to `use_bytes`.
+    fn read_copy<T>(
+        &self,
+        mut desc: D3D11_TEXTURE2D_DESC,
+        copy: impl FnOnce(&ID3D11Texture2D),
+        use_bytes: impl FnOnce(&[u8], usize) -> T,
+    ) -> Result<T> {
+        // The CPU cannot read a normal texture. A "staging" texture is a copy
+        // that it can read.
         desc.Usage = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
         desc.BindFlags = 0;
@@ -104,13 +165,13 @@ impl Gpu {
 
         let mut staging = None;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: `staging` has the same size and format as `texture`, which
-        // CopyResource needs. Map waits until the copy has finished.
+        // SAFETY: all pointers are to live values. Map waits until the copy has
+        // finished.
         let staging = unsafe {
             self.device
                 .CreateTexture2D(&desc, None, Some(&mut staging))?;
             let staging: ID3D11Texture2D = staging.expect("set when the call succeeds");
-            self.context.CopyResource(&staging, texture);
+            copy(&staging);
             self.context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             staging
