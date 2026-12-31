@@ -5,7 +5,7 @@
 //! keyframe, of which there is one each second. The end can be anywhere.
 
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
@@ -202,11 +202,10 @@ impl Cut {
 }
 
 fn save(library: &Library, clip: &Clip, start: Duration, end: Duration) -> Result<(), String> {
-    let file = fs::read(&clip.path).map_err(|error| error.to_string())?;
-    let mut movie = Movie::read(&file).map_err(|error| error.to_string())?;
-    let max_bytes = file.len() as u64;
-    drop(file);
-    movie.keep(start, end);
+    let movie = File::open(&clip.path)
+        .map_err(lookback_mux::Error::from)
+        .and_then(|file| Movie::read(file, start, end))
+        .map_err(|error| error.to_string())?;
 
     let mut details = clip.details.clone().ok_or("Lookback did not make this")?;
     details.length_seconds = movie.length().as_secs_f32();
@@ -221,7 +220,7 @@ fn save(library: &Library, clip: &Clip, start: Duration, end: Duration) -> Resul
         Ok::<(), lookback_mux::Error>(())
     };
     library
-        .save(&format!("{} cut", name(clip)), details, max_bytes, write)
+        .save(&format!("{} cut", name(clip)), details, clip.bytes, write)
         .map(|_| ())
         .map_err(|error| error.to_string())
 }

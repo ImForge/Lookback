@@ -9,18 +9,20 @@ use crate::{
 
 /// A track counts time in whole numbers of `1 / timescale` seconds. 90000 is
 /// the usual choice for video, because common frame rates divide it evenly.
-const VIDEO_TIMESCALE: u32 = 90_000;
+pub const VIDEO_TIMESCALE: u32 = 90_000;
 
 /// For sound, one step per frame makes all times exact.
 pub const SAMPLE_RATE: u32 = 48_000;
 
 /// AAC always holds this many frames of sound per packet.
-const FRAMES_PER_PACKET: u32 = 1024;
+pub const FRAMES_PER_PACKET: u32 = 1024;
 
 pub struct Track<'a> {
     pub format: Format<'a>,
     pub timescale: u32,
-    pub samples: Vec<Sample<'a>>,
+    pub samples: Vec<Sample>,
+    /// The bytes of each sample, as they go in the file.
+    pub data: Vec<Cow<'a, [u8]>>,
     pub chunks: Vec<Chunk>,
     /// How much to skip at the start, in this track's time steps.
     pub skip: u32,
@@ -37,9 +39,10 @@ pub enum Format<'a> {
     },
 }
 
-/// One packet as it is stored in the file.
-pub struct Sample<'a> {
-    pub data: Cow<'a, [u8]>,
+/// What the index says about one packet.
+#[derive(Debug, Clone, Copy)]
+pub struct Sample {
+    pub size: u32,
     pub duration: u32,
     pub keyframe: bool,
 }
@@ -48,39 +51,75 @@ pub struct Sample<'a> {
 pub struct Chunk {
     pub samples: Range<usize>,
     /// Where the chunk is, counted from the first chunk in the file.
-    pub offset: u32,
+    pub offset: u64,
 }
 
 impl<'a> Track<'a> {
     pub fn video(video: Video<'a>, sets: ParameterSets) -> Self {
+        let format = Format::Video {
+            width: video.width,
+            height: video.height,
+            sets,
+        };
+        let data = video.packets.iter();
         Self {
-            format: Format::Video {
-                width: video.width,
-                height: video.height,
-                sets,
-            },
-            timescale: VIDEO_TIMESCALE,
-            samples: to_samples(
-                video.packets,
-                VIDEO_TIMESCALE,
-                video.frame_duration,
-                |data| h264::to_length_prefixed(data).into(),
-            ),
-            chunks: Vec::new(),
-            skip: 0,
+            data: data
+                .map(|packet| h264::to_length_prefixed(&packet.data).into())
+                .collect(),
+            ..Self::empty(format, 0)
         }
+        .with_samples(video.packets, video.frame_duration)
     }
 
     pub fn audio(audio: &Audio<'a>, clip_start: Duration) -> Self {
         let last = Duration::from_secs(1) * FRAMES_PER_PACKET / SAMPLE_RATE;
         let early = clip_start.saturating_sub(audio.packets[0].time);
+        let skip = to_ticks(early, SAMPLE_RATE) as u32;
+        let data = audio.packets.iter();
         Self {
-            format: Format::Audio { name: audio.name },
-            timescale: SAMPLE_RATE,
-            samples: to_samples(audio.packets, SAMPLE_RATE, last, Cow::Borrowed),
-            chunks: Vec::new(),
-            skip: to_ticks(early, SAMPLE_RATE) as u32,
+            data: data.map(|packet| Cow::Borrowed(&*packet.data)).collect(),
+            ..Self::empty(Format::Audio { name: audio.name }, skip)
         }
+        .with_samples(audio.packets, last)
+    }
+
+    /// A track that has no samples yet.
+    pub fn empty(format: Format<'a>, skip: u32) -> Self {
+        Self {
+            timescale: match format {
+                Format::Video { .. } => VIDEO_TIMESCALE,
+                Format::Audio { .. } => SAMPLE_RATE,
+            },
+            format,
+            samples: Vec::new(),
+            data: Vec::new(),
+            chunks: Vec::new(),
+            skip,
+        }
+    }
+
+    /// Describes the packets that `data` was made from.
+    fn with_samples(mut self, packets: &[Packet], last_duration: Duration) -> Self {
+        // Convert each moment, not each length, so rounding never adds up.
+        let start = packets[0].time;
+        let ticks = |time: Duration| to_ticks(time.saturating_sub(start), self.timescale);
+        self.samples = packets
+            .iter()
+            .enumerate()
+            .zip(&self.data)
+            .map(|((i, packet), data)| {
+                let end = match packets.get(i + 1) {
+                    Some(next) => next.time,
+                    None => packet.time + last_duration,
+                };
+                Sample {
+                    size: data.len() as u32,
+                    duration: (ticks(end) - ticks(packet.time)) as u32,
+                    keyframe: packet.keyframe,
+                }
+            })
+            .collect();
+        self
     }
 
     pub fn duration(&self) -> u32 {
@@ -88,7 +127,7 @@ impl<'a> Track<'a> {
     }
 
     pub fn bytes(&self) -> usize {
-        self.samples.iter().map(|sample| sample.data.len()).sum()
+        self.data.iter().map(|data| data.len()).sum()
     }
 
     /// Which samples belong to each second of the clip.
@@ -122,39 +161,11 @@ pub fn lay_out(tracks: &mut [Track]) -> Vec<(usize, usize)> {
         .into_iter()
         .map(|(_, track, samples)| {
             let t = &mut tracks[track];
-            let bytes: usize = t.samples[samples.clone()]
-                .iter()
-                .map(|s| s.data.len())
-                .sum();
+            let sizes = t.samples[samples.clone()].iter();
+            let bytes: u64 = sizes.map(|sample| u64::from(sample.size)).sum();
             t.chunks.push(Chunk { samples, offset });
-            offset += bytes as u32;
+            offset += bytes;
             (track, t.chunks.len() - 1)
-        })
-        .collect()
-}
-
-fn to_samples<'a>(
-    packets: &'a [Packet],
-    timescale: u32,
-    last_duration: Duration,
-    convert: impl Fn(&'a [u8]) -> Cow<'a, [u8]>,
-) -> Vec<Sample<'a>> {
-    // Convert each moment, not each length, so rounding never adds up.
-    let start = packets[0].time;
-    let ticks = |time: Duration| to_ticks(time.saturating_sub(start), timescale);
-    packets
-        .iter()
-        .enumerate()
-        .map(|(i, packet)| {
-            let end = match packets.get(i + 1) {
-                Some(next) => next.time,
-                None => packet.time + last_duration,
-            };
-            Sample {
-                data: convert(&packet.data),
-                duration: (ticks(end) - ticks(packet.time)) as u32,
-                keyframe: packet.keyframe,
-            }
         })
         .collect()
 }

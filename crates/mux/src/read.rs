@@ -3,7 +3,7 @@
 //! in ways that this does not know, and give [`Error::Unknown`].
 
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek, SeekFrom},
     ops::Range,
     time::Duration,
 };
@@ -26,9 +26,65 @@ pub struct Movie {
 }
 
 impl Movie {
-    /// Takes a whole file apart.
-    pub fn read(file: &[u8]) -> Result<Self, Error> {
-        read(file).ok_or(Error::Unknown)
+    /// Reads the part from `start` to `end`, counted from the start of the
+    /// clip. A clip must begin on a keyframe, so it can begin up to a second
+    /// earlier.
+    pub fn read(file: impl Read + Seek, start: Duration, end: Duration) -> Result<Self, Error> {
+        let mut file = BufReader::new(file);
+        let index = find_index(&mut file)?;
+        let bytes = file.seek(SeekFrom::End(0))?;
+        file.rewind()?;
+        let about = About::read(&index).ok_or(Error::Unknown)?;
+        let tracks = &about.tracks;
+        // Sound can begin before the video. Times cannot be negative, so move
+        // everything by the longest such part.
+        let shift = tracks.iter().map(|track| track.skip).max();
+        let shift = shift.unwrap_or_default();
+
+        let video = &tracks[about.video];
+        let samples = &video.samples;
+        let first = samples
+            .iter()
+            .rposition(|sample| sample.keyframe && video.time(sample.start) <= start)
+            .unwrap_or(0);
+        let last = samples.partition_point(|sample| video.time(sample.start) < end);
+        // One frame always stays, so that there is a clip.
+        let samples = &samples[first..last.max(first + 1)];
+        let from = video.time(samples[0].start);
+        let frame_duration = video.time(samples[samples.len() - 1].duration);
+        let packets = video.packets(&mut file, bytes, shift, samples)?;
+        let packets = packets.into_iter().map(|packet| {
+            Some(Packet {
+                data: to_start_codes(&packet.data)?.into(),
+                ..packet
+            })
+        });
+        let packets = packets.collect::<Option<_>>().ok_or(Error::Unknown)?;
+
+        let mut sound = Vec::new();
+        for track in tracks.iter().filter(|track| &track.kind == b"soun") {
+            let time = |sample: &Sample| track.time(sample.start);
+            // The block that plays at the start began before it.
+            let first = track
+                .samples
+                .iter()
+                .rposition(|sample| time(sample) <= from + track.skip)
+                .unwrap_or(0);
+            let last = track
+                .samples
+                .partition_point(|sample| time(sample) < end.saturating_add(track.skip));
+            let samples = track.samples.get(first..last).unwrap_or_default();
+            let packets = track.packets(&mut file, bytes, shift, samples)?;
+            sound.push((track.name.clone(), packets));
+        }
+        Ok(Self {
+            video: packets,
+            width: about.width,
+            height: about.height,
+            frame_duration,
+            parameter_sets: about.parameter_sets,
+            sound,
+        })
     }
 
     pub fn length(&self) -> Duration {
@@ -36,38 +92,6 @@ impl Movie {
             (Some(first), Some(last)) => last.time - first.time + self.frame_duration,
             _ => Duration::ZERO,
         }
-    }
-
-    /// Keeps only the part from `start` to `end`, counted from the start of the
-    /// clip. A clip must begin on a keyframe, so it can begin up to a second
-    /// earlier. Returns where it really begins.
-    pub fn keep(&mut self, start: Duration, end: Duration) -> Duration {
-        let Some(zero) = self.video.first().map(|packet| packet.time) else {
-            return Duration::ZERO;
-        };
-        let (from, to) = (zero + start, zero + end);
-        let first = self
-            .video
-            .iter()
-            .rposition(|packet| packet.keyframe && packet.time <= from)
-            .unwrap_or(0);
-        let from = self.video[first].time;
-        let mut i = 0;
-        self.video.retain(|packet| {
-            i += 1;
-            // One frame always stays, so that there is a clip.
-            i == first + 1 || (i > first && packet.time < to)
-        });
-        for (_, packets) in &mut self.sound {
-            // The block that plays at the start began before it.
-            let first = packets
-                .iter()
-                .rposition(|packet| packet.time <= from)
-                .unwrap_or(0);
-            packets.drain(..first);
-            packets.retain(|packet| packet.time < to);
-        }
-        from - zero
     }
 
     pub fn as_video(&self) -> Video<'_> {
@@ -100,96 +124,117 @@ pub struct Starts {
 
 impl Starts {
     /// Reads only the index of the file, which is small.
-    pub fn read(mut file: impl Read + Seek) -> Result<Self, Error> {
-        loop {
-            let mut head = [0; 8];
-            file.read_exact(&mut head)?;
-            let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
-            let size = u64::from(size).checked_sub(8).ok_or(Error::Unknown)?;
-            if &head[4..] == b"moov" {
-                let mut index = Vec::new();
-                file.take(size).read_to_end(&mut index)?;
-                return starts(&index).ok_or(Error::Unknown);
-            }
-            file.seek(SeekFrom::Current(size as i64))?;
-        }
+    pub fn read(file: impl Read + Seek) -> Result<Self, Error> {
+        let index = find_index(&mut BufReader::new(file))?;
+        let about = About::read(&index).ok_or(Error::Unknown)?;
+        let video = &about.tracks[about.video];
+        let keyframes = video.samples.iter().filter(|sample| sample.keyframe);
+        let sound = about.tracks.iter().filter(|track| &track.kind == b"soun");
+        Ok(Self {
+            times: keyframes.map(|sample| video.time(sample.start)).collect(),
+            length: video.length(),
+            sound: sound.map(|track| track.name.clone()).collect(),
+        })
     }
 }
 
-fn starts(index: &[u8]) -> Option<Starts> {
-    let tracks = tracks(index)?;
-    let video = tracks.iter().find(|track| &track.kind == b"vide")?;
-    let keyframes = video.samples.iter().filter(|sample| sample.keyframe);
-    let last = video.samples.last()?;
-    Some(Starts {
-        times: keyframes.map(|sample| video.time(sample.start)).collect(),
-        length: video.time(last.start + last.duration),
-        sound: tracks
-            .iter()
-            .filter(|track| &track.kind == b"soun")
-            .map(|track| track.name.clone())
-            .collect(),
-    })
+/// Goes from box to box until the index, which can be at either end.
+fn find_index(file: &mut (impl Read + Seek)) -> Result<Vec<u8>, Error> {
+    loop {
+        let (name, size) = next_box(file)?;
+        if &name == b"moov" {
+            let mut index = Vec::new();
+            file.take(size).read_to_end(&mut index)?;
+            return Ok(index);
+        }
+        let size = i64::try_from(size).map_err(|_| Error::Unknown)?;
+        file.seek(SeekFrom::Current(size))?;
+    }
 }
 
-/// Everything is checked on the way, because a damaged file can hold any
-/// number. `None` means that something did not fit.
-fn read(file: &[u8]) -> Option<Movie> {
-    let tracks = tracks(child(file, b"moov")?)?;
-
-    // Sound can begin before the video. Times cannot be negative, so move
-    // everything by the longest such part.
-    let shift = tracks.iter().map(|track| track.skip).max()?;
-    let video = tracks.iter().find(|track| &track.kind == b"vide")?;
-    let format = child(video.format, b"avc1")?;
-    let number = |at: usize| Some(u16::from_be_bytes(format.get(at..at + 2)?.try_into().ok()?));
-    let parameter_sets = parameter_sets(child(format.get(78..)?, b"avcC")?)?;
-    let last = video.samples.last()?;
-
-    Some(Movie {
-        width: number(24)?,
-        height: number(26)?,
-        frame_duration: video.time(last.duration),
-        parameter_sets,
-        video: video.packets(file, shift, to_start_codes)?,
-        sound: tracks
-            .iter()
-            .filter(|track| &track.kind == b"soun")
-            .map(|track| {
-                let packets = track.packets(file, shift, |data| Some(data.to_vec()))?;
-                Some((track.name.clone(), packets))
-            })
-            .collect::<Option<_>>()?,
-    })
+/// Reads the start of a box. Returns its name and the size of its content.
+pub fn next_box(file: &mut impl Read) -> Result<([u8; 4], u64), Error> {
+    let mut read = || {
+        let mut bytes = [0; 4];
+        file.read_exact(&mut bytes).map(|()| bytes)
+    };
+    let (size, name) = (u32::from_be_bytes(read()?), read()?);
+    let (size, header) = match size {
+        // The real size follows.
+        1 => {
+            let (high, low) = (u32::from_be_bytes(read()?), u32::from_be_bytes(read()?));
+            (u64::from(high) << 32 | u64::from(low), 16)
+        }
+        size => (size.into(), 8),
+    };
+    Ok((name, size.checked_sub(header).ok_or(Error::Unknown)?))
 }
 
-fn tracks(index: &[u8]) -> Option<Vec<Track<'_>>> {
-    boxes(index)
-        .filter(|&(name, _)| name == b"trak")
-        .map(|(_, content)| Track::read(content))
-        .collect()
+/// An index that has at least one frame of video in it, unless it is the empty
+/// one at the start of a recording.
+pub struct About {
+    pub width: u16,
+    pub height: u16,
+    pub parameter_sets: Vec<u8>,
+    pub tracks: Vec<Track>,
+    /// Which of `tracks` is the video.
+    video: usize,
 }
 
-struct Track<'a> {
-    kind: [u8; 4],
-    name: String,
+impl About {
+    fn read(index: &[u8]) -> Option<Self> {
+        let about = Self::read_empty(index)?;
+        (!about.tracks[about.video].samples.is_empty()).then_some(about)
+    }
+
+    /// Everything is checked on the way, because a damaged file can hold any
+    /// number. `None` means that something did not fit.
+    pub fn read_empty(index: &[u8]) -> Option<Self> {
+        let mut tracks = Vec::new();
+        let mut picture = None;
+        for (_, content) in boxes(index).filter(|&(name, _)| name == b"trak") {
+            let (track, format) = Track::read(content)?;
+            if &track.kind == b"vide" && picture.is_none() {
+                let format = child(format, b"avc1")?;
+                let number = |at: usize| {
+                    let bytes = format.get(at..at + 2)?;
+                    Some(u16::from_be_bytes(bytes.try_into().ok()?))
+                };
+                let sets = parameter_sets(child(format.get(78..)?, b"avcC")?)?;
+                picture = Some((tracks.len(), number(24)?, number(26)?, sets));
+            }
+            tracks.push(track);
+        }
+        let (video, width, height, parameter_sets) = picture?;
+        Some(Self {
+            width,
+            height,
+            parameter_sets,
+            tracks,
+            video,
+        })
+    }
+}
+
+pub struct Track {
+    pub kind: [u8; 4],
+    pub name: String,
     timescale: u32,
     /// How much a player skips at the start.
-    skip: Duration,
-    /// The first entry of the format list.
-    format: &'a [u8],
+    pub skip: Duration,
     samples: Vec<Sample>,
 }
 
 struct Sample {
-    place: Range<usize>,
+    place: Range<u64>,
     start: u64,
     duration: u64,
     keyframe: bool,
 }
 
-impl<'a> Track<'a> {
-    fn read(track: &'a [u8]) -> Option<Self> {
+impl Track {
+    /// The track, and the list of its formats.
+    fn read(track: &[u8]) -> Option<(Self, &[u8])> {
         let media = child(track, b"mdia")?;
         let timescale = number(child(media, b"mdhd")?, 12)?;
         if timescale == 0 {
@@ -203,36 +248,55 @@ impl<'a> Track<'a> {
             None => 0,
         };
         let table = child(child(media, b"minf")?, b"stbl")?;
-        Some(Self {
+        let track = Self {
             kind: handler.get(8..12)?.try_into().ok()?,
             name: String::from_utf8_lossy(name).into_owned(),
             timescale,
             skip: to_time(skip.into(), timescale),
-            format: child(table, b"stsd")?.get(8..)?,
             samples: samples(table)?,
-        })
+        };
+        Some((track, child(table, b"stsd")?.get(8..)?))
+    }
+
+    fn length(&self) -> Duration {
+        let last = self.samples.last();
+        self.time(last.map_or(0, |last| last.start + last.duration))
     }
 
     fn time(&self, ticks: u64) -> Duration {
         to_time(ticks, self.timescale)
     }
 
+    /// Reads the bytes of some samples of this track, from a file that is
+    /// `bytes` long.
     fn packets(
         &self,
-        file: &[u8],
+        file: &mut (impl Read + Seek),
+        bytes: u64,
         shift: Duration,
-        convert: impl Fn(&[u8]) -> Option<Vec<u8>>,
-    ) -> Option<Vec<Packet>> {
-        self.samples
-            .iter()
-            .map(|sample| {
-                Some(Packet {
-                    data: convert(file.get(sample.place.clone())?)?.into(),
-                    time: (shift + self.time(sample.start)).checked_sub(self.skip)?,
-                    keyframe: sample.keyframe,
-                })
-            })
-            .collect()
+        samples: &[Sample],
+    ) -> Result<Vec<Packet>, Error> {
+        let mut packets = Vec::with_capacity(samples.len());
+        let mut position = file.stream_position()?;
+        for sample in samples {
+            if sample.place.end > bytes {
+                return Err(Error::Unknown);
+            }
+            if sample.place.start != position {
+                file.seek(SeekFrom::Start(sample.place.start))?;
+            }
+            let mut data = vec![0; (sample.place.end - sample.place.start) as usize];
+            file.read_exact(&mut data)?;
+            position = sample.place.end;
+            packets.push(Packet {
+                data: data.into(),
+                time: (shift + self.time(sample.start))
+                    .checked_sub(self.skip)
+                    .ok_or(Error::Unknown)?,
+                keyframe: sample.keyframe,
+            });
+        }
+        Ok(packets)
     }
 }
 
@@ -244,7 +308,19 @@ fn samples(table: &[u8]) -> Option<Vec<Sample>> {
         return None;
     }
     let sizes = numbers(sizes.get(8..)?, 1)?;
-    let chunks = numbers(child(table, b"stco")?.get(4..)?, 1)?;
+    let chunks: Vec<u64> = match child(table, b"stco") {
+        Some(list) => {
+            let places = numbers(list.get(4..)?, 1)?;
+            places.into_iter().map(u64::from).collect()
+        }
+        // The same with larger numbers.
+        None => numbers(child(table, b"co64")?.get(4..)?, 2)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[high, low]| u64::from(high) << 32 | u64::from(low))
+            .collect(),
+    };
     let runs = numbers(child(table, b"stsc")?.get(4..)?, 3)?;
     let durations = numbers(child(table, b"stts")?.get(4..)?, 2)?;
     // Without this list, every sample is a keyframe.
@@ -258,7 +334,7 @@ fn samples(table: &[u8]) -> Option<Vec<Sample>> {
         .0
         .iter()
         .flat_map(|&[count, duration]| std::iter::repeat_n(u64::from(duration), count as usize));
-    let mut sizes = sizes.iter().map(|&size| size as usize);
+    let mut sizes = sizes.iter().map(|&size| u64::from(size));
     let runs = runs.as_chunks::<3>().0;
     let mut run = 0;
     let mut samples = Vec::new();
@@ -267,7 +343,7 @@ fn samples(table: &[u8]) -> Option<Vec<Sample>> {
         while runs.get(run + 1).is_some_and(|next| next[0] <= chunk) {
             run += 1;
         }
-        let mut offset = offset as usize;
+        let mut offset = offset;
         for _ in 0..runs.get(run)?[1] {
             let size = sizes.next()?;
             let duration = durations.next()?;
@@ -284,11 +360,11 @@ fn samples(table: &[u8]) -> Option<Vec<Sample>> {
             start += duration;
         }
     }
-    (!samples.is_empty() && sizes.next().is_none()).then_some(samples)
+    sizes.next().is_none().then_some(samples)
 }
 
 /// The boxes inside `data`, as name and content.
-fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
+pub fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
     std::iter::from_fn(move || {
         let size = number(data, 0)? as usize;
         let name = data.get(4..8)?.try_into().ok()?;
@@ -298,13 +374,13 @@ fn boxes(mut data: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
     })
 }
 
-fn child<'a>(data: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+pub fn child<'a>(data: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
     boxes(data)
         .find(|(found, _)| *found == name)
         .map(|(_, content)| content)
 }
 
-fn number(data: &[u8], at: usize) -> Option<u32> {
+pub fn number(data: &[u8], at: usize) -> Option<u32> {
     let bytes = data.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes(bytes.try_into().ok()?))
 }

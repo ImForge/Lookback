@@ -443,7 +443,8 @@ pub(crate) mod tests {
         }
         window.get_by_label("boss cut");
 
-        let movie = Movie::read(&fs::read(new).unwrap()).unwrap();
+        let movie =
+            Movie::read(fs::File::open(new).unwrap(), Duration::ZERO, Duration::MAX).unwrap();
         assert_eq!(movie.video.len(), 30);
         assert_eq!(movie.video[0].data[5], 10);
         assert!(fs::read(boss).unwrap() == before, "the first clip stays");

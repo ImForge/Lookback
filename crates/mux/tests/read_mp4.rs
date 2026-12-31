@@ -45,6 +45,11 @@ fn write(video: Video, audio: &[Audio]) -> Vec<u8> {
     file
 }
 
+fn read(file: &[u8], start: u64, end: u64) -> Result<Movie, Error> {
+    let (start, end) = (Duration::from_millis(start), Duration::from_millis(end));
+    Movie::read(Cursor::new(file), start, end)
+}
+
 /// Rounded, because a frame does not last a whole number of nanoseconds.
 fn millis(time: Duration) -> u64 {
     (time.as_secs_f64() * 1000.0).round() as u64
@@ -53,7 +58,7 @@ fn millis(time: Duration) -> u64 {
 #[test]
 fn a_clip_survives_reading_and_writing_exactly() {
     let file = clip();
-    let movie = Movie::read(&file).unwrap();
+    let movie = read(&file, 0, 99_000).unwrap();
     assert_eq!((movie.width, movie.height), (1920, 1080));
     assert_eq!(movie.sound[0].0, "PC sound");
     assert_eq!(millis(movie.length()), 5000);
@@ -62,10 +67,8 @@ fn a_clip_survives_reading_and_writing_exactly() {
 
 #[test]
 fn cutting_keeps_the_right_frames_and_their_sound() {
-    let mut movie = Movie::read(&clip()).unwrap();
-    let start = movie.keep(Duration::from_millis(2500), Duration::from_millis(4000));
+    let movie = read(&clip(), 2500, 4000).unwrap();
     // The keyframe before 2.5 s is at 2 s.
-    assert_eq!(start, Duration::from_secs(2));
     assert_eq!(movie.video.len() as u32, 2 * FPS);
     assert_eq!(movie.video[0].data, frame(2 * FPS).data);
     assert_eq!(millis(movie.length()), 2000);
@@ -78,7 +81,7 @@ fn cutting_keeps_the_right_frames_and_their_sound() {
     assert_eq!(sound[0].data[0], 94);
 
     // The result is a proper clip again.
-    let again = Movie::read(&write(movie.as_video(), &movie.as_audio())).unwrap();
+    let again = read(&write(movie.as_video(), &movie.as_audio()), 0, 9000).unwrap();
     assert_eq!(again.video.len(), movie.video.len());
 }
 
@@ -93,8 +96,7 @@ fn the_index_alone_tells_where_a_clip_can_begin() {
 
 #[test]
 fn an_empty_choice_still_gives_a_clip() {
-    let mut movie = Movie::read(&clip()).unwrap();
-    movie.keep(Duration::from_secs(3), Duration::from_secs(3));
+    let movie = read(&clip(), 3000, 3000).unwrap();
     assert_eq!(movie.video.len(), 1);
     write(movie.as_video(), &movie.as_audio());
 }
@@ -102,12 +104,12 @@ fn an_empty_choice_still_gives_a_clip() {
 #[test]
 fn damaged_files_are_refused_without_a_crash() {
     let file = clip();
-    assert!(matches!(Movie::read(&[]), Err(Error::Unknown)));
-    assert!(matches!(Movie::read(&file[..5000]), Err(Error::Unknown)));
+    assert!(read(&[], 0, 9000).is_err());
+    assert!(read(&file[..5000], 0, 9000).is_err());
     // Whatever single byte of the index is wrong, nothing may panic.
     for at in 0..6000.min(file.len()) {
         let mut damaged = file.clone();
         damaged[at] ^= 0xff;
-        let _ = Movie::read(&damaged);
+        let _ = read(&damaged, 0, 9000);
     }
 }

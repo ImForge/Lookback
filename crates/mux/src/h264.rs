@@ -7,7 +7,7 @@ const UNIT_KIND_DELIMITER: u8 = 9;
 
 /// The sequence (SPS) and picture (PPS) parameter sets: the picture size and
 /// the coding tools a decoder must set up before the first frame.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParameterSets {
     pub sps: Vec<u8>,
     pub pps: Vec<u8>,

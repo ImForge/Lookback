@@ -16,6 +16,7 @@
 mod boxes;
 mod h264;
 mod read;
+mod session;
 mod track;
 
 use std::{io::Write, time::Duration};
@@ -23,6 +24,7 @@ use std::{io::Write, time::Duration};
 use lookback_buffer::Packet;
 
 pub use read::{Movie, Starts};
+pub use session::{SessionFormat, SessionWriter, recover};
 
 use h264::ParameterSets;
 use track::Track;
@@ -103,11 +105,11 @@ pub fn write_mp4(out: &mut impl Write, video: Video, audio: &[Audio]) -> Result<
     let start = file_type.len() + index_size + boxes::HEADER_SIZE;
 
     out.write_all(&file_type)?;
-    out.write_all(&boxes::index(&tracks, start as u32))?;
+    out.write_all(&boxes::index(&tracks, start as u64))?;
     out.write_all(&boxes::header(b"mdat", total))?;
     for (track, chunk) in order {
-        for sample in &tracks[track].samples[tracks[track].chunks[chunk].samples.clone()] {
-            out.write_all(&sample.data)?;
+        for data in &tracks[track].data[tracks[track].chunks[chunk].samples.clone()] {
+            out.write_all(data)?;
         }
     }
     Ok(())

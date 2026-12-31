@@ -4,7 +4,7 @@
 
 use crate::{
     h264::ParameterSets,
-    track::{Format, SAMPLE_RATE, Track},
+    track::{Format, SAMPLE_RATE, Sample, Track},
 };
 
 pub const HEADER_SIZE: usize = 8;
@@ -56,6 +56,10 @@ impl Content {
         self.bytes(&value.to_be_bytes())
     }
 
+    fn u64(self, value: u64) -> Self {
+        self.bytes(&value.to_be_bytes())
+    }
+
     fn u32s(self, values: impl IntoIterator<Item = u32>) -> Self {
         values.into_iter().fold(self, Self::u32)
     }
@@ -70,15 +74,54 @@ fn parent(name: &[u8; 4], children: &[Vec<u8>]) -> Vec<u8> {
 }
 
 pub fn file_type() -> Vec<u8> {
+    file_type_with(b"")
+}
+
+/// For files that hold their frames in parts, each with an index of its own.
+pub fn file_type_in_parts() -> Vec<u8> {
+    file_type_with(b"iso5iso6")
+}
+
+fn file_type_with(more_brands: &[u8]) -> Vec<u8> {
     Content::default()
         .bytes(b"isom")
         .u32(0x200)
         .bytes(b"isomiso2avc1mp41")
+        .bytes(more_brands)
         .into_box(b"ftyp")
 }
 
+/// A box that players skip, with the size of [`large_header`].
+pub fn placeholder() -> Vec<u8> {
+    Content::default().zeros(8).into_box(b"free")
+}
+
+/// The start of a box that may be larger than 4 GB. `size` counts these bytes
+/// too.
+pub fn large_header(name: &[u8; 4], size: u64) -> Vec<u8> {
+    // A size of 1 says that the real one follows.
+    Content::default().u32(1).bytes(name).u64(size).0
+}
+
 /// Describes all tracks. `start` is where in the file the first chunk is.
-pub fn index(tracks: &[Track], start: u32) -> Vec<u8> {
+pub fn index(tracks: &[Track], start: u64) -> Vec<u8> {
+    parent(b"moov", &index_parts(tracks, start))
+}
+
+/// An index without frames, which says that the frames come in parts.
+pub fn index_of_parts(tracks: &[Track]) -> Vec<u8> {
+    let mut children = index_parts(tracks, 0);
+    let defaults: Vec<Vec<u8>> = (1..=tracks.len() as u32)
+        .map(|number| {
+            let values = [number, 1, 0, 0, 0];
+            Content::versioned(0).u32s(values).into_box(b"trex")
+        })
+        .collect();
+    children.push(parent(b"mvex", &defaults));
+    parent(b"moov", &children)
+}
+
+fn index_parts(tracks: &[Track], start: u64) -> Vec<Vec<u8>> {
     // The video decides how long the clip is.
     let duration = tracks
         .first()
@@ -89,14 +132,14 @@ pub fn index(tracks: &[Track], start: u32) -> Vec<u8> {
             .zip(tracks)
             .map(|(number, track)| track_box(track, number, duration, start)),
     );
-    parent(b"moov", &children)
+    children
 }
 
 fn to_movie_time(track: &Track, ticks: u32) -> u32 {
     (u64::from(ticks) * u64::from(MOVIE_TIMESCALE) / u64::from(track.timescale)) as u32
 }
 
-fn track_box(track: &Track, number: u32, movie_duration: u32, start: u32) -> Vec<u8> {
+fn track_box(track: &Track, number: u32, movie_duration: u32, start: u64) -> Vec<u8> {
     let left = track.duration().saturating_sub(track.skip);
     let duration = movie_duration.min(to_movie_time(track, left));
     let media_kind = match track.format {
@@ -196,7 +239,7 @@ fn data_information() -> Vec<u8> {
     parent(b"dinf", &[references.into_box(b"dref")])
 }
 
-fn sample_table(track: &Track, start: u32) -> Vec<u8> {
+fn sample_table(track: &Track, start: u64) -> Vec<u8> {
     let samples = &track.samples;
 
     // Frame lengths, stored as (how many in a row, length).
@@ -242,12 +285,9 @@ fn sample_table(track: &Track, start: u32) -> Vec<u8> {
             .into_box(b"stsc"),
         Content::versioned(0)
             .u32s([0, samples.len() as u32])
-            .u32s(samples.iter().map(|sample| sample.data.len() as u32))
+            .u32s(samples.iter().map(|sample| sample.size))
             .into_box(b"stsz"),
-        Content::versioned(0)
-            .u32(track.chunks.len() as u32)
-            .u32s(track.chunks.iter().map(|chunk| start + chunk.offset))
-            .into_box(b"stco"),
+        chunk_places(track, start),
     ];
     // Without this list, every frame counts as a keyframe.
     if samples.iter().any(|sample| !sample.keyframe) {
@@ -264,6 +304,66 @@ fn sample_table(track: &Track, start: u32) -> Vec<u8> {
         );
     }
     parent(b"stbl", &children)
+}
+
+fn chunk_places(track: &Track, start: u64) -> Vec<u8> {
+    let places = track.chunks.iter().map(|chunk| start + chunk.offset);
+    let content = Content::versioned(0).u32(track.chunks.len() as u32);
+    if places.clone().all(|place| place <= u32::MAX.into()) {
+        content
+            .u32s(places.map(|place| place as u32))
+            .into_box(b"stco")
+    } else {
+        places.fold(content, Content::u64).into_box(b"co64")
+    }
+}
+
+/// The samples of one track in a part of a file.
+pub struct Run<'a> {
+    pub samples: &'a [Sample],
+    /// The time of the first one, in the track's steps.
+    pub time: u64,
+}
+
+/// Says that a sample can be shown without the ones before it, or not.
+pub const KEYFRAME: u32 = 0x200_0000;
+const NO_KEYFRAME: u32 = 0x101_0000;
+
+/// The index of one part. Right after it comes an `mdat` box with the samples
+/// of each run in turn. Runs are in the order of the tracks.
+pub fn part_index(number: u32, runs: &[Run]) -> Vec<u8> {
+    let build = |size: usize| {
+        let mut children = vec![Content::versioned(0).u32(number).into_box(b"mfhd")];
+        let mut place = size + HEADER_SIZE;
+        for (track, run) in (1..).zip(runs) {
+            if run.samples.is_empty() {
+                continue;
+            }
+            // The flags say which numbers follow for each sample, and that
+            // places are counted from the start of this index.
+            let list = Content::versioned(0x701).u32s([run.samples.len() as u32, place as u32]);
+            let list = run.samples.iter().fold(list, |list, sample| {
+                let kind = if sample.keyframe {
+                    KEYFRAME
+                } else {
+                    NO_KEYFRAME
+                };
+                list.u32s([sample.duration, sample.size, kind])
+            });
+            place += run.samples.iter().map(|s| s.size as usize).sum::<usize>();
+            children.push(parent(
+                b"traf",
+                &[
+                    Content::versioned(0x2_0000).u32(track).into_box(b"tfhd"),
+                    Content::versioned(1 << 24).u64(run.time).into_box(b"tfdt"),
+                    list.into_box(b"trun"),
+                ],
+            ));
+        }
+        parent(b"moof", &children)
+    };
+    // Its size does not depend on the places in it.
+    build(build(0).len())
 }
 
 fn video_format(width: u16, height: u16, sets: &ParameterSets) -> Vec<u8> {
