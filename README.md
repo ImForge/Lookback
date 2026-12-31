@@ -4,31 +4,29 @@ A lightweight, open source game clipper for Windows 10 and 11, written in Rust.
 
 Lookback keeps the last few seconds of your game in memory and saves them as an MP4 when you press a hotkey. There is no account, no cloud and no upload.
 
-**Status:** early development. It recognises many games, records them into memory and saves the last seconds with a hotkey. There is no ready-made download yet.
+![The Lookback window with example clips](docs/clips.png)
 
-## Try it
+- **Light:** about 0.5% of the processor and 57 MB of memory while it recorded a small test window at 60 frames per second. [All numbers, and what they leave out](BENCHMARKS.md).
+- **Private:** no account, no cloud, no uploads. Clips are normal MP4 files on your own disk.
+- **Automatic:** it notices when a known game opens, and stops when it closes.
+- **Safe for your clips:** it never deletes anything unless you allow it.
+- **Complete:** cut clips without quality loss, make smaller copies for Discord, record whole sessions, and keep voice chat on its own track.
 
-You need [Rust](https://rustup.rs) on Windows, including the Visual Studio C++ Build Tools that its installer offers.
+## Get it
 
-```powershell
-# Start Lookback and open its window
-cargo run --release -p lookback
+1. Download `lookback.exe` from the [newest release](https://github.com/ImForge/Lookback/releases/latest). If there is none yet, build it yourself as shown [below](#build-it-yourself).
+2. Start it. There is nothing to install. Windows may warn about a program that it does not know yet: click "More info" and then "Run anyway".
+3. Play a game, and press **Ctrl+Shift+F10** when something great happens.
 
-# See which windows can be captured
-cargo run -p lookback -- windows
+The last 30 seconds are now in `Videos\Lookback`, and on the Clips page of the window.
 
-# Save one frame of a window, using any part of its title
-cargo run -p lookback -- snapshot "notepad" -o notepad.png
+**Tested on** Windows 11 with AMD graphics. Windows 10, HDR screens, and recording with NVIDIA or Intel graphics should work, but nobody has tried them yet. [Tell us how it went](https://github.com/ImForge/Lookback/issues/new/choose) if you do.
 
-# Record any other window
-cargo run --release -p lookback -- record "notepad"
-```
+## Using it
 
 The icon is grey while Lookback waits for a game, and red while it records one. Ctrl+Shift+F10 then saves the last 30 seconds. Click the icon to open the window with your clips and settings, or right-click it for a menu that saves a clip with the mouse.
 
 Windows may put the icon behind the small arrow next to the clock. Starting Lookback again also opens the window. Closing the window does not stop recording; "Quit Lookback" in the menu does.
-
-The commands print into the window you typed them in, but PowerShell does not wait for them when you start `lookback.exe` yourself. Add `| Out-Host` to make it wait, as in `lookback clips | Out-Host`.
 
 Clips have the PC's sound. Turn on the microphone on the Sound page, or add `--mic` to `record`, to record your voice too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
 
@@ -49,6 +47,8 @@ A game can also have its own quality, clip lengths and keys, on the same page.
 ## Settings and storage
 
 Lookback starts with Windows and waits next to the clock. You can turn that off on the General page of its window.
+
+![The page for quality and memory](docs/video-and-memory.png)
 
 The window also changes clip lengths, hotkeys, quality, memory, sound, storage and notifications. You can have several clip lengths, each with its own hotkey. Changes work right away.
 
@@ -92,6 +92,8 @@ lookback session    # Start to record everything, or stop it
 lookback status     # Show what Lookback is doing
 ```
 
+Commands print into the window you typed them in, but PowerShell does not wait for them when you start `lookback.exe` yourself. Add `| Out-Host` to make it wait, as in `lookback clips | Out-Host`.
+
 On a Stream Deck, use the action that opens a program, with the full path of `lookback.exe` followed by one of these words.
 
 ## New versions
@@ -133,6 +135,24 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | `crates/config` | Reads and writes the settings file |
 | `crates/ui` | The window with clips and settings |
 | `crates/app` | The `lookback` program: tray icon, hotkeys, notifications and commands |
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) on Windows, including the Visual Studio C++ Build Tools that its installer offers.
+
+```powershell
+# Start Lookback and open its window
+cargo run --release -p lookback
+
+# See which windows can be captured
+cargo run -p lookback -- windows
+
+# Save one frame of a window, using any part of its title
+cargo run -p lookback -- snapshot "notepad" -o notepad.png
+
+# Record any other window
+cargo run --release -p lookback -- record "notepad"
+```
 
 ## Working on it
 

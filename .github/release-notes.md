@@ -8,4 +8,6 @@ Download `lookback.exe` below and start it. There is nothing to install. Windows
 - A real game, with picture and sound
 - Every change also runs through automatic tests on Windows and Linux
 
+[Benchmarks](https://github.com/ImForge/Lookback/blob/main/BENCHMARKS.md) has the numbers, and how they were measured.
+
 Not tried yet: Windows 10, HDR screens, and recording with NVIDIA or Intel graphics. Lookback is made to work there too. If you try it, please [tell us how it went](https://github.com/ImForge/Lookback/issues/new/choose).
