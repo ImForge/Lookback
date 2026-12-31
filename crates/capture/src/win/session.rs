@@ -1,0 +1,190 @@
+use std::{
+    sync::mpsc::{Receiver, sync_channel},
+    time::{Duration, Instant},
+};
+
+use windows::{
+    Foundation::TypedEventHandler,
+    Graphics::{
+        Capture::{
+            Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
+            GraphicsCaptureSession,
+        },
+        DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
+        SizeInt32,
+    },
+    Win32::{
+        Foundation::HWND,
+        Graphics::Direct3D11::ID3D11Texture2D,
+        System::WinRT::{
+            Direct3D11::IDirect3DDxgiInterfaceAccess,
+            Graphics::Capture::IGraphicsCaptureItemInterop,
+        },
+    },
+    core::{Interface, factory},
+};
+
+use super::{Gpu, WindowInfo};
+use crate::{Error, Image, Result};
+
+const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+
+/// How many frames Windows may have waiting for us at once.
+const FRAMES_IN_POOL: i32 = 2;
+
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureOptions {
+    /// Draw the mouse cursor into the frames.
+    pub cursor: bool,
+}
+
+impl Default for CaptureOptions {
+    fn default() -> Self {
+        Self { cursor: true }
+    }
+}
+
+/// A running capture of one window. Capture stops when this is dropped.
+pub struct CaptureSession {
+    gpu: Gpu,
+    device: IDirect3DDevice,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    frame_ready: Receiver<()>,
+    pool_size: SizeInt32,
+}
+
+impl CaptureSession {
+    pub fn start(gpu: &Gpu, window: &WindowInfo, options: CaptureOptions) -> Result<Self> {
+        if !GraphicsCaptureSession::IsSupported()? {
+            return Err(Error::Unsupported);
+        }
+
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        // SAFETY: Windows checks the handle and returns an error if the window
+        // has closed.
+        let item: GraphicsCaptureItem =
+            unsafe { interop.CreateForWindow(HWND(window.handle as *mut _))? };
+
+        // The pool is a small set of textures that Windows draws into in turn.
+        // "Free threaded" means it does not need a window message loop.
+        let device = gpu.winrt_device()?;
+        let pool_size = item.Size()?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+            &device,
+            PIXEL_FORMAT,
+            FRAMES_IN_POOL,
+            pool_size,
+        )?;
+
+        // Windows calls the handler on its own thread. It only passes on a
+        // "frame ready" signal. If a signal is already waiting, a second one
+        // adds nothing, so a full channel is fine.
+        let (signal, frame_ready) = sync_channel(1);
+        pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
+            let _ = signal.try_send(());
+            Ok(())
+        }))?;
+
+        let session = pool.CreateCaptureSession(&item)?;
+        // Older versions of Windows 10 lack these two settings. Capture still
+        // works without them, so errors are ignored.
+        let _ = session.SetIsCursorCaptureEnabled(options.cursor);
+        let _ = session.SetIsBorderRequired(false);
+        session.StartCapture()?;
+
+        Ok(Self {
+            gpu: gpu.clone(),
+            device,
+            pool,
+            session,
+            frame_ready,
+            pool_size,
+        })
+    }
+
+    /// Waits for the next frame.
+    ///
+    /// Windows only sends a frame when the window's content changes, so a
+    /// window that stands still gives [`Error::NoFrame`] after its first one.
+    pub fn next_frame(&mut self, timeout: Duration) -> Result<GpuFrame> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(frame) = self.take_frame()? {
+                return Ok(frame);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if self.frame_ready.recv_timeout(left).is_err() {
+                return Err(Error::NoFrame(timeout));
+            }
+        }
+    }
+
+    fn take_frame(&mut self) -> Result<Option<GpuFrame>> {
+        let frame = match self.pool.TryGetNextFrame() {
+            Ok(frame) => CloseOnDrop(frame),
+            // An "error" with a success code means there was no frame.
+            Err(error) if error.code().is_ok() => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+
+        // After a resize, frames keep the old texture size until the pool is
+        // rebuilt. Skip this frame, because part of it may be cut off.
+        let size = frame.0.ContentSize()?;
+        if size != self.pool_size && size.Width > 0 && size.Height > 0 {
+            drop(frame);
+            self.pool
+                .Recreate(&self.device, PIXEL_FORMAT, FRAMES_IN_POOL, size)?;
+            self.pool_size = size;
+            return Ok(None);
+        }
+
+        let access: IDirect3DDxgiInterfaceAccess = frame.0.Surface()?.cast()?;
+        // SAFETY: a captured surface is always backed by a D3D11 texture.
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
+        Ok(Some(GpuFrame {
+            gpu: self.gpu.clone(),
+            texture,
+            width: size.Width.max(0) as u32,
+            height: size.Height.max(0) as u32,
+            _frame: frame,
+        }))
+    }
+}
+
+impl Drop for CaptureSession {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
+
+/// A captured frame that is still in graphics memory.
+///
+/// Drop it soon: Windows reuses its texture for a later frame, and stops
+/// sending frames while every texture in the pool is taken.
+pub struct GpuFrame {
+    gpu: Gpu,
+    texture: ID3D11Texture2D,
+    width: u32,
+    height: u32,
+    _frame: CloseOnDrop,
+}
+
+impl GpuFrame {
+    /// Copies the frame into normal memory. This waits for the GPU, so it
+    /// suits screenshots and not recording.
+    pub fn to_image(&self) -> Result<Image> {
+        self.gpu
+            .read_texture(&self.texture, self.width, self.height)
+    }
+}
+
+/// Gives the frame's texture back to Windows when dropped.
+struct CloseOnDrop(Direct3D11CaptureFrame);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.Close();
+    }
+}

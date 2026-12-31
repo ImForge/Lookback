@@ -1,0 +1,19 @@
+[package]
+name = "lookback"
+description = "A lightweight game clipper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+clap.workspace = true
+lookback-capture.workspace = true

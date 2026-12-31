@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+# Settings every crate in the workspace shares, so they are written once.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+authors = ["ImForge"]
+repository = "https://github.com/ImForge/Lookback"
+
+[workspace.dependencies]
+lookback-capture = { path = "crates/capture" }
+
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+png = "0.18"
+thiserror = "2"
+windows = "0.101"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
