@@ -24,13 +24,14 @@ use windows::{
             Direct3D11::IDirect3DDxgiInterfaceAccess,
             Graphics::Capture::IGraphicsCaptureItemInterop,
         },
-        UI::WindowsAndMessaging::IsWindow,
+        UI::WindowsAndMessaging::{IsIconic, IsWindow},
     },
     core::{Interface, factory},
 };
 
 use super::{
     Gpu, Screen, WindowInfo,
+    full_screen::FullScreen,
     hdr::{DisplayWatch, InUse, ToneMapper},
 };
 use crate::{Error, Image, Result};
@@ -79,6 +80,8 @@ pub struct CaptureSession {
     display: DisplayWatch,
     /// Only for HDR screens.
     tone_mapper: Option<ToneMapper>,
+    /// Only for windows.
+    full_screen: Option<FullScreen>,
 }
 
 impl CaptureSession {
@@ -154,6 +157,7 @@ impl CaptureSession {
             pool_size,
             display,
             tone_mapper,
+            full_screen: window.map(FullScreen::new),
         })
     }
 
@@ -179,7 +183,46 @@ impl CaptureSession {
         while let Some(frame) = self.take_frame()? {
             latest = Some(frame);
         }
+        if let Some(full_screen) = &mut self.full_screen {
+            full_screen.follow(&self.gpu, latest.is_some());
+            if full_screen.is_active() {
+                return Ok(self.screen_frame());
+            }
+        }
         latest.map(|frame| self.prepare(frame)).transpose()
+    }
+
+    /// Whether the window is minimized. Windows does not draw it then, so
+    /// there is nothing to see until it is back.
+    pub fn is_minimized(&self) -> bool {
+        // SAFETY: this accepts any handle, including one that is gone.
+        self.window
+            .is_some_and(|window| unsafe { IsIconic(window) }.as_bool())
+    }
+
+    /// Whether the window stands still while its game is in full screen, so
+    /// that pictures come from the screen now.
+    pub fn is_from_screen(&self) -> bool {
+        self.full_screen.as_ref().is_some_and(FullScreen::is_active)
+    }
+
+    /// Whether the same happens, but the screen cannot be copied either. The
+    /// picture then really stands still.
+    pub fn is_stuck(&self) -> bool {
+        self.full_screen
+            .as_ref()
+            .is_some_and(FullScreen::has_failed)
+    }
+
+    fn screen_frame(&mut self) -> Option<GpuFrame> {
+        let (texture, (width, height), in_use) = self.full_screen.as_mut()?.picture()?;
+        Some(GpuFrame {
+            gpu: self.gpu.clone(),
+            texture,
+            width,
+            height,
+            _owner: Owner::Us(in_use),
+        })
     }
 
     /// Waits for the next frame.
@@ -187,13 +230,16 @@ impl CaptureSession {
     /// Windows only sends a frame when the window's content changes, so a
     /// window that stands still gives [`Error::NoFrame`] after its first one.
     pub fn next_frame(&mut self, timeout: Duration) -> Result<GpuFrame> {
+        // A game that is in full screen already may give nothing at all.
+        const LOOK_EVERY: Duration = Duration::from_millis(100);
         let deadline = Instant::now() + timeout;
         loop {
-            if let Some(frame) = self.take_frame()? {
-                return self.prepare(frame);
+            if let Some(frame) = self.latest_frame()? {
+                return Ok(frame);
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            if self.frame_ready.recv_timeout(left).is_err() {
+            let _ = self.frame_ready.recv_timeout(left.min(LOOK_EVERY));
+            if left.is_zero() {
                 return Err(Error::NoFrame(timeout));
             }
         }

@@ -7,7 +7,11 @@
 //!
 //! Every packet of sound can start a clip, so there each one is a keyframe.
 
+mod pause;
+
 use std::{collections::VecDeque, sync::Arc, time::Duration};
+
+pub use pause::Pause;
 
 /// One encoded video frame, or one encoded block of sound.
 ///

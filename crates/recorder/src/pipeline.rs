@@ -26,6 +26,10 @@ const LOOK_FOR_BLACK_EVERY: Duration = Duration::from_secs(2);
 /// while they load.
 const BLACK_AFTER: Duration = Duration::from_secs(30);
 
+/// How long a picture must stand still, without a way to get another one,
+/// before it counts.
+const STUCK_AFTER: Duration = Duration::from_secs(10);
+
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
 /// Records until told to stop or until the window closes.
@@ -69,21 +73,39 @@ pub fn run(
     let mut number = frames_due(clock.now(), settings.fps);
     let mut packets = Vec::new();
     let mut right_size_at = Instant::now();
+    let mut not_stuck_at = right_size_at;
     let mut stats = Stats::new(Instant::now());
     let started = Instant::now();
     let mut look_for_black = Some(started);
+    let mut from_screen = false;
+    let mut minimized = false;
     while !shared.stop.load(Ordering::Relaxed) && !session.is_closed() {
         let time = frame_time(number, settings.fps);
         clock.sleep_until(time);
 
         if let Some(newer) = session.latest_frame()? {
             frame = newer;
+            stats.new_pictures += 1;
+        }
+        if session.is_from_screen() != from_screen {
+            from_screen = !from_screen;
+            tracing::info!(from_screen, "the game's window stood still in full screen");
+        }
+        if session.is_minimized() != minimized {
+            minimized = !minimized;
+            tracing::info!(minimized, "the game's window");
+            shared.recording().pause.set(minimized);
         }
         let began = Instant::now();
         let (window_width, window_height) = session.size();
-        if video_size(window_width, window_height, max_height) == (width, height) {
+        if minimized || video_size(window_width, window_height, max_height) == (width, height) {
             right_size_at = began;
         }
+        if !session.is_stuck() {
+            not_stuck_at = began;
+        }
+        let stuck = began - not_stuck_at > STUCK_AFTER;
+        shared.stuck.store(stuck, Ordering::Relaxed);
         let changed = began - right_size_at > SIZE_SETTLES_AFTER;
         shared.size_changed.store(changed, Ordering::Relaxed);
 
@@ -153,6 +175,8 @@ fn video_size(width: u32, height: u32, max_height: u32) -> (u32, u32) {
 struct Stats {
     since: Instant,
     encoded: u64,
+    /// The others show the same picture again.
+    new_pictures: u64,
     skipped: u64,
     slowest: Duration,
 }
@@ -162,6 +186,7 @@ impl Stats {
         Self {
             since,
             encoded: 0,
+            new_pictures: 0,
             skipped: 0,
             slowest: Duration::ZERO,
         }
@@ -181,6 +206,7 @@ impl Stats {
         }
         tracing::info!(
             encoded = self.encoded,
+            new_pictures = self.new_pictures,
             skipped = self.skipped,
             slowest_ms = self.slowest.as_millis(),
             buffer_mb = shared.recording().buffer.bytes() / 1_000_000,

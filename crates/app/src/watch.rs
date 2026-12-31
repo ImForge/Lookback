@@ -110,6 +110,8 @@ struct Watcher {
     failed: Option<String>,
     /// The same for a game that only gives a black picture.
     black: Option<String>,
+    /// The same for a game whose picture stands still.
+    stuck: Option<String>,
 }
 
 impl Watcher {
@@ -126,6 +128,7 @@ impl Watcher {
             look_at: Instant::now(),
             failed: None,
             black: None,
+            stuck: None,
             files,
             settings: config.clone(),
             config,
@@ -471,6 +474,15 @@ impl Watcher {
                                 mode in the game's video settings.";
                     self.problem(&format!("{game} gives a black picture"), text);
                     self.black = Some(game);
+                } else if recording.recorder.is_stuck()
+                    && self.stuck.as_ref() != Some(&recording.game)
+                {
+                    let game = recording.game.clone();
+                    let text = "Windows gives no new pictures of it, so clips would stand \
+                                still. Borderless or windowed mode in the game's video \
+                                settings helps.";
+                    self.problem(&format!("{game} cannot be recorded in full screen"), text);
+                    self.stuck = Some(game);
                 }
                 return;
             }
@@ -510,6 +522,7 @@ impl Watcher {
         let Some((game, target)) = found else {
             self.failed = None;
             self.black = None;
+            self.stuck = None;
             return Ok(());
         };
         self.use_config(self.settings.for_game(&game))?;

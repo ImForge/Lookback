@@ -19,11 +19,12 @@ impl Drop for Running {
     }
 }
 
-/// Quiet, so that a test never makes a sound or covers someone's screen.
+/// Quiet, so that a test never makes a sound, covers someone's screen or
+/// records their voice.
 fn settings(keys: &str) -> String {
     format!(
         "[clip]\nlengths = [{{ seconds = 5, hotkey = '{keys}' }}]\n\
-         [audio]\npc_sound = false\n\
+         [audio]\npc_sound = false\nmicrophone = false\n\
          [notifications]\nshow = false\nsound = false\n"
     )
 }

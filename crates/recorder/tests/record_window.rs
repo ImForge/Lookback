@@ -131,6 +131,43 @@ fn to_video_colour([r, g, b]: [u8; 3]) -> [f32; 3] {
 }
 
 #[test]
+fn leaves_out_the_time_that_the_window_is_minimized() {
+    open_test_window("Lookback minimized test");
+    let window = find_window("Lookback minimized test").unwrap();
+    let show = |how| {
+        // SAFETY: the window belongs to this process and is open.
+        let _ = unsafe { ShowWindow(HWND(window.handle as *mut _), how) };
+    };
+    let settings = Settings {
+        length: Duration::from_secs(30),
+        max_bytes: usize::MAX,
+        fps: FPS,
+        bits_per_second: 4_000_000,
+        max_height: 2160,
+        cursor: false,
+        pc_sound: false,
+        voice_chat: false,
+        microphone: false,
+    };
+    let recorder = Recorder::start(&Target::Window(window.clone()), settings).unwrap();
+    let length = || recorder.clip(settings.length).unwrap().length();
+    thread::sleep(Duration::from_secs(3));
+    show(SW_MINIMIZE);
+    thread::sleep(Duration::from_secs(2));
+    let paused = length();
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!(length(), paused, "nothing is added");
+    assert!(!recorder.size_changed());
+    show(SW_RESTORE);
+    thread::sleep(Duration::from_secs(3));
+    let after = length().as_secs_f32();
+    println!("{paused:?}, then {after} s");
+    // About 6 of the 11 seconds, and up to one more on both sides.
+    assert!((5.0..8.5).contains(&after), "{after} s");
+    recorder.stop().unwrap();
+}
+
+#[test]
 fn saved_clip_plays_and_holds_the_last_seconds() {
     // Shown when the test fails, for example to see which encoders were tried.
     tracing_subscriber::fmt().with_test_writer().init();

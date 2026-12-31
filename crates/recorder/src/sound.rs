@@ -1,10 +1,11 @@
 use std::{
-    sync::atomic::Ordering,
+    sync::{Mutex, MutexGuard, PoisonError, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
 
-use lookback_audio::{Capture, Source, Timeline};
+use lookback_audio::{Capture, Mixer, Source, Timeline};
+use lookback_buffer::Packet;
 use lookback_detect::voice_chat;
 use lookback_encode::AacEncoder;
 
@@ -23,6 +24,8 @@ const CHECK_DEVICE_EVERY: Duration = Duration::from_secs(2);
 /// What ends up on one sound track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Track {
+    /// The PC's sound and the microphone together.
+    Everything,
     PcSound,
     Microphone,
     VoiceChat,
@@ -31,10 +34,20 @@ pub enum Track {
 }
 
 impl Track {
+    /// Its place in the mix of [`Track::Everything`].
+    fn mixer_input(self) -> Option<usize> {
+        match self {
+            Self::PcSound => Some(0),
+            Self::Microphone => Some(1),
+            _ => None,
+        }
+    }
+
     /// Where to find this sound right now. `None` if there is nothing to
     /// record, which happens when no voice chat app is open.
     fn source(self) -> Option<Source> {
         match self {
+            Self::Everything => None,
             Self::PcSound => Some(Source::PcSound),
             Self::Microphone => Some(Source::Microphone),
             Self::VoiceChat => voice_chat().map(Source::Program),
@@ -50,7 +63,19 @@ impl Track {
 ///
 /// Problems with a device never end the recording. The track is silent until
 /// the device works again or another one takes its place.
-pub fn run(track: Track, place: usize, clock: Clock, shared: &Shared) -> Result<()> {
+///
+/// `mixer` is there if a track of [`Track::Everything`] is recorded too.
+pub fn run(
+    track: Track,
+    place: usize,
+    clock: Clock,
+    shared: &Shared,
+    mixer: Option<&Mutex<Mixer>>,
+) -> Result<()> {
+    if let (Track::Everything, Some(mixer)) = (track, mixer) {
+        return run_mix(place, shared, mixer);
+    }
+    let mixer = track.mixer_input().zip(mixer);
     let mut encoder = AacEncoder::new()?;
     let mut timeline = Timeline::default();
     let mut packets = Vec::new();
@@ -64,18 +89,49 @@ pub fn run(track: Track, place: usize, clock: Clock, shared: &Shared) -> Result<
         device.read(clock, volume, &mut timeline);
         timeline.silence_until(clock.now().saturating_sub(LATEST_ARRIVAL));
         while let Some(block) = timeline.next_block() {
+            if let Some((input, mixer)) = mixer {
+                lock(mixer).add(input, &block);
+            }
             encoder.encode(block.time, &block.samples, &mut packets)?;
         }
-        if !packets.is_empty() {
-            let mut recording = shared.recording();
-            for packet in packets.drain(..) {
-                // Track 0 is the video.
-                recording.push(place + 1, packet);
-            }
-        }
+        store(&mut packets, place, shared);
         thread::sleep(COLLECT_EVERY);
     }
     Ok(())
+}
+
+/// Records what the threads of the other tracks put into the mixer.
+fn run_mix(place: usize, shared: &Shared, mixer: &Mutex<Mixer>) -> Result<()> {
+    let mut encoder = AacEncoder::new()?;
+    let mut packets = Vec::new();
+    while !shared.stop.load(Ordering::Relaxed) {
+        // Compressing takes a moment, so the others do not wait for that.
+        let blocks: Vec<_> = {
+            let mut mixer = lock(mixer);
+            std::iter::from_fn(|| mixer.next_block()).collect()
+        };
+        for block in blocks {
+            encoder.encode(block.time, &block.samples, &mut packets)?;
+        }
+        store(&mut packets, place, shared);
+        thread::sleep(COLLECT_EVERY);
+    }
+    Ok(())
+}
+
+fn lock(mixer: &Mutex<Mixer>) -> MutexGuard<'_, Mixer> {
+    mixer.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn store(packets: &mut Vec<Packet>, place: usize, shared: &Shared) {
+    if packets.is_empty() {
+        return;
+    }
+    let mut recording = shared.recording();
+    for packet in packets.drain(..) {
+        // Track 0 is the video.
+        recording.push(place + 1, packet);
+    }
 }
 
 /// The device or program to record, reopened whenever that is needed.

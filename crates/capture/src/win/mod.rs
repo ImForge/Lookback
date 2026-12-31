@@ -1,3 +1,4 @@
+mod full_screen;
 mod gpu;
 mod hdr;
 mod screen;

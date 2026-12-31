@@ -179,6 +179,23 @@ impl Window {
             theme::note(ui, &theme::space_text(config, self.clips.used_bytes()));
             theme::space_bar(ui, config, self.clips.used_bytes());
             ui.add_space(8.0);
+            let microphone = config.audio.microphone;
+            match &self.status {
+                Status::Recording(_) | Status::Waiting => {
+                    let text = if microphone {
+                        "Your microphone is recorded"
+                    } else {
+                        "Your microphone is off"
+                    };
+                    let text = RichText::new(text).small().color(FAINT);
+                    let link = ui.add(Button::new(text).frame(false));
+                    if link.on_hover_text("Change this").clicked() {
+                        self.page = Page::Sound;
+                        self.settings.stop_choosing_keys();
+                    }
+                }
+                Status::NotRunning => {}
+            }
             match &self.status {
                 Status::Recording(game) => {
                     theme::note(ui, game);
@@ -680,6 +697,15 @@ pub(crate) mod tests {
             (capture.max_height, capture.fps, capture.bitrate_mbps),
             (720, 30, 8)
         );
+    }
+
+    #[test]
+    fn says_whether_the_microphone_is_recorded() {
+        let (mut window, _) = window(false);
+        click(&mut window, "Your microphone is recorded");
+        click(&mut window, "Record my microphone");
+        click(&mut window, "Save changes");
+        window.get_by_label("Your microphone is off");
     }
 
     #[test]

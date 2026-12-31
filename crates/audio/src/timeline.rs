@@ -16,7 +16,7 @@ const TOLERANCE: u64 = SAMPLE_RATE as u64 / 50;
 
 /// After a longer pause, such as when the PC slept, start again at the new
 /// time instead of making up hours of silence.
-const LONGEST_FILL: u64 = SAMPLE_RATE as u64 * 5;
+pub(crate) const LONGEST_FILL: u64 = SAMPLE_RATE as u64 * 5;
 
 /// [`BLOCK_FRAMES`] frames of sound, ready to compress.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,11 +83,11 @@ impl Timeline {
 }
 
 /// Rounded to the nearest frame.
-fn to_frames(time: Duration) -> u64 {
+pub(crate) fn to_frames(time: Duration) -> u64 {
     ((time.as_nanos() * u128::from(SAMPLE_RATE) + 500_000_000) / 1_000_000_000) as u64
 }
 
-fn to_time(frames: u64) -> Duration {
+pub(crate) fn to_time(frames: u64) -> Duration {
     Duration::from_nanos((u128::from(frames) * 1_000_000_000 / u128::from(SAMPLE_RATE)) as u64)
 }
 

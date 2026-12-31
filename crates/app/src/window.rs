@@ -240,21 +240,32 @@ fn shrink(
     max_bytes: u64,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<(), String> {
-    // The other tracks hold parts of the PC's sound a second time.
-    let wanted = ["PC sound", "Microphone"];
     let sound = fs::File::open(clip)
         .ok()
         .and_then(|file| Starts::read(file).ok())
         .map_or_else(
             || vec![0],
             |about| {
-                let names = about.sound.iter().enumerate();
-                let names = names.filter(|(_, name)| wanted.contains(&name.as_str()));
-                names.map(|(track, _)| track).collect()
+                let names: Vec<&str> = about.sound.iter().map(String::as_str).collect();
+                tracks_to_share(&names)
             },
         );
     lookback_encode::shrink(clip, &sound, copy, max_bytes, progress)
         .map_err(|error| error.to_string())
+}
+
+/// The sound tracks that together have everything once. The others hold parts
+/// of it a second time.
+fn tracks_to_share(names: &[&str]) -> Vec<usize> {
+    let find = |wanted| names.iter().position(|name| *name == wanted);
+    if let Some(everything) = find(lookback_recorder::EVERYTHING) {
+        return vec![everything];
+    }
+    // Clips from before there was such a track.
+    [find("PC sound"), find("Microphone")]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Opens a file or folder in the program that Windows uses for it.
@@ -322,6 +333,14 @@ fn recycle(files: &[PathBuf]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shares_every_sound_once() {
+        let new = ["Everything", "PC sound", "Microphone", "Voice chat"];
+        assert_eq!(tracks_to_share(&new), [0]);
+        assert_eq!(tracks_to_share(&["PC sound", "Microphone"]), [0, 1]);
+        assert_eq!(tracks_to_share(&["PC sound", "Without voice chat"]), [0]);
+    }
 
     #[test]
     fn deletes_exactly_the_files_that_were_asked_for() {

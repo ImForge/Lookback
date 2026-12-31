@@ -41,9 +41,12 @@ pub struct Options {
     /// Do not record the sound that plays on the PC
     #[arg(long)]
     no_sound: bool,
-    /// Also record the microphone, as a second sound track
-    #[arg(long)]
+    /// Record the microphone, also if the settings leave it out
+    #[arg(long, conflicts_with = "no_mic")]
     mic: bool,
+    /// Do not record the microphone
+    #[arg(long)]
+    no_mic: bool,
 }
 
 impl Options {
@@ -67,6 +70,7 @@ impl Options {
         config.capture.cursor &= !self.no_cursor;
         config.audio.pc_sound &= !self.no_sound;
         config.audio.microphone |= self.mic;
+        config.audio.microphone &= !self.no_mic;
     }
 }
 

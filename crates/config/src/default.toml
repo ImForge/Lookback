@@ -68,8 +68,9 @@ automatic = false
 [audio]
 # Record the sound that plays on the PC.
 pc_sound = true
-# Record the microphone, as a second sound track.
-microphone = false
+# Record the microphone. The first sound track then has the PC's sound and your
+# voice together, and both also get a track of their own.
+microphone = true
 # How loud the microphone is in clips, in percent from 0 to 400.
 microphone_volume = 100
 # Keys that turn the microphone in clips off and on. Empty means none. This does

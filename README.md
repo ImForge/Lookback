@@ -28,9 +28,9 @@ The icon is grey while Lookback waits for a game, and red while it records one. 
 
 Windows may put the icon behind the small arrow next to the clock. Starting Lookback again also opens the window. Closing the window does not stop recording; "Quit Lookback" in the menu does.
 
-Clips have the PC's sound. Turn on the microphone on the Sound page, or add `--mic` to `record`, to record your voice too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
+Clips have the PC's sound and your microphone. The window shows whether the microphone is recorded, and a click there leads to the switch that turns it off. The first sound track has both together, because most players only play that one. Both also get a track of their own, which you can use in a video editor instead.
 
-"Keep voice chat apart" on the Sound page adds two more tracks: one with only voice chat, such as Discord, and one with everything except that. The first track still has both, so clips sound right everywhere.
+"Keep voice chat apart" on the Sound page adds two more tracks: one with only voice chat, such as Discord, and one with everything except that. The first track still has all of it, so clips sound right everywhere.
 
 Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --help` lists options for a single run.
 
@@ -79,7 +79,7 @@ Choose "Cut" in the menu below a clip to keep only the best part. The two pictur
 
 ## Sharing clips
 
-Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the microphone mixed into the PC's sound, because most apps only play one track. Lookback uploads nothing: it shows you the file, and you send it wherever you like.
+Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the first sound track, with everything in it. Lookback uploads nothing: it shows you the file, and you send it wherever you like.
 
 ## Control from other programs
 
@@ -110,7 +110,9 @@ If HDR is on in Windows, clips still get normal colours, so they look right in e
 
 ## Limits
 
-A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture. Lookback warns you when a game stays black.
+A minimized window cannot be captured, because Windows does not draw it. Lookback leaves that time out, so a clip goes straight from before to after.
+
+Some games in full screen draw past the part of Windows that gives pictures of windows. Lookback then copies the screen instead, but only while the game is in front and fills it. If neither works, it tells you, and borderless mode in the game's settings helps. The mouse pointer is not in pictures that come from the screen.
 
 Windows can hide notifications while you play in full screen. The short sound still tells you: two rising notes when a clip is saved, two falling notes when something is wrong.
 

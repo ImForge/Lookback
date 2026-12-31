@@ -375,7 +375,8 @@ impl Settings {
             ui.checkbox(&mut audio.microphone, "Record my microphone");
             note(
                 ui,
-                "It gets its own sound track, so you can mute it later in a video editor.",
+                "Everyone who gets a clip hears it. It also gets a sound track of its own, so you can \
+                 mute it later in a video editor.",
             );
             if audio.microphone {
                 ui.horizontal(|ui| {

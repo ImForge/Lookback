@@ -26,7 +26,8 @@ use std::{
 };
 
 use clock::Clock;
-use lookback_buffer::{Packet, RingBuffer};
+use lookback_audio::Mixer;
+use lookback_buffer::{Packet, Pause, RingBuffer};
 use lookback_capture::Target;
 use lookback_mux::{Audio, SessionFormat, Video};
 pub use session::SessionEnd;
@@ -67,7 +68,8 @@ pub struct Settings {
     pub cursor: bool,
     /// Record everything that plays on the PC.
     pub pc_sound: bool,
-    /// Record the microphone, as a track of its own.
+    /// Record the microphone. Together with `pc_sound`, the first track has
+    /// both, and each also gets a track of its own.
     pub microphone: bool,
     /// Record voice chat apps as a track of their own, and everything except
     /// them as another one.
@@ -77,6 +79,9 @@ pub struct Settings {
 /// Sound is kept this much longer than video, because a clip's video can start
 /// a little early to reach a keyframe.
 const EXTRA_SOUND: Duration = Duration::from_secs(3);
+
+/// The name of the track that has the PC's sound and the microphone together.
+pub const EVERYTHING: &str = "Everything";
 
 /// The last moments, taken out of memory but not on disk yet.
 pub struct Clip {
@@ -148,6 +153,7 @@ struct Shared {
     stop: AtomicBool,
     size_changed: AtomicBool,
     only_black: AtomicBool,
+    stuck: AtomicBool,
     /// In percent.
     microphone_volume: AtomicU32,
 }
@@ -158,6 +164,7 @@ struct Recording {
     height: u16,
     parameter_sets: Vec<u8>,
     sound: Vec<SoundTrack>,
+    pause: Pause,
     /// Gets every packet too while a session is written to the disk.
     session: Option<Feed>,
 }
@@ -165,7 +172,18 @@ struct Recording {
 impl Recording {
     /// Stores a packet in memory, and in the session if there is one. Track 0
     /// is the video.
+    ///
+    /// The time that the window is minimized is left out.
     fn push(&mut self, track: usize, packet: Packet) {
+        let mut ready = Vec::new();
+        self.pause
+            .push(track, packet, |track, packet| ready.push((track, packet)));
+        for (track, packet) in ready {
+            self.keep(track, packet);
+        }
+    }
+
+    fn keep(&mut self, track: usize, packet: Packet) {
         if self
             .session
             .as_ref()
@@ -197,8 +215,12 @@ impl Shared {
 impl Recorder {
     /// Starts recording. Returns once capture and video encoding both work.
     pub fn start(target: &Target, settings: Settings) -> Result<Self> {
-        // Many players only play the first sound track, so PC sound comes first.
+        // Most players only play the first sound track, so that one has
+        // everything. The separate ones are for video editors.
+        let mix = settings.pc_sound && settings.microphone;
+        let mixer = mix.then(|| Arc::new(Mutex::new(Mixer::default())));
         let tracks: Vec<(Track, &str)> = [
+            (mix, Track::Everything, EVERYTHING),
             (settings.pc_sound, Track::PcSound, "PC sound"),
             (settings.microphone, Track::Microphone, "Microphone"),
             (settings.voice_chat, Track::VoiceChat, "Voice chat"),
@@ -222,11 +244,13 @@ impl Recorder {
                         buffer: RingBuffer::new(settings.length + EXTRA_SOUND, usize::MAX),
                     })
                     .collect(),
+                pause: Pause::default(),
                 session: None,
             }),
             stop: AtomicBool::new(false),
             size_changed: AtomicBool::new(false),
             only_black: AtomicBool::new(false),
+            stuck: AtomicBool::new(false),
             microphone_volume: AtomicU32::new(100),
         });
 
@@ -245,9 +269,10 @@ impl Recorder {
             .enumerate()
             .map(|(place, (track, _))| {
                 let shared = shared.clone();
+                let mixer = mixer.clone();
                 thread::spawn(move || {
                     // Video without sound is better than no video.
-                    if let Err(error) = sound::run(track, place, clock, &shared) {
+                    if let Err(error) = sound::run(track, place, clock, &shared, mixer.as_deref()) {
                         tracing::error!(?track, %error, "recording without this sound");
                     }
                 })
@@ -289,6 +314,12 @@ impl Recorder {
     /// capture.
     pub fn only_black(&self) -> bool {
         self.shared.only_black.load(Ordering::Relaxed)
+    }
+
+    /// Whether the game is in full screen in a way that no picture can be had
+    /// of it, so that clips show the same picture all the time.
+    pub fn is_stuck(&self) -> bool {
+        self.shared.stuck.load(Ordering::Relaxed)
     }
 
     /// How loud the microphone gets from now on, in percent. Zero is silent.
