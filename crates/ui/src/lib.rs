@@ -11,6 +11,7 @@ mod games;
 mod keys;
 mod settings;
 mod theme;
+mod updates;
 mod window;
 
 use std::{
@@ -30,6 +31,9 @@ pub const TITLE: &str = "Lookback: clips and settings";
 /// Makes a copy of the first video at the second path that takes at most some
 /// bytes. It tells which part is done, and stops when it hears false.
 pub type Shrink = fn(&Path, &Path, u64, &mut dyn FnMut(f32) -> bool) -> Result<(), String>;
+
+/// Returns the newest version, if it is newer than this one.
+pub type FindUpdate = fn() -> Result<Option<String>, String>;
 
 /// What the window asks of the rest of Lookback and of Windows. Errors are
 /// texts for the person.
@@ -63,6 +67,12 @@ pub trait System {
     fn game_names(&self) -> Vec<String>;
     /// Adds a program to the person's own list of games.
     fn add_game(&self, name: &str, exe: &str) -> Result<(), String>;
+    /// False for copies that keep their settings somewhere special.
+    fn can_start_with_windows(&self) -> bool;
+    /// This asks on the internet, so the window calls it from a thread.
+    fn update_finder(&self) -> FindUpdate;
+    /// Opens the web page with the newest version.
+    fn open_download_page(&self) -> Result<(), String>;
     /// The person's own list of games, and the folder with logs.
     fn games_file(&self) -> PathBuf;
     fn logs_folder(&self) -> PathBuf;

@@ -11,7 +11,7 @@ use lookback_buffer::Packet;
 use lookback_config::Config;
 use lookback_mux::{Video, write_mp4};
 use lookback_storage::{Details, Library, Rules};
-use lookback_ui::{Picture, Program, Shrink, Status, System, Window, show};
+use lookback_ui::{FindUpdate, Picture, Program, Shrink, Status, System, Window, show};
 
 struct Example(PathBuf);
 
@@ -106,6 +106,15 @@ impl System for Example {
         ["Celeste", "Hades"].map(str::to_owned).into()
     }
     fn add_game(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn can_start_with_windows(&self) -> bool {
+        true
+    }
+    fn update_finder(&self) -> FindUpdate {
+        || Ok(Some("9.1.0".to_owned()))
+    }
+    fn open_download_page(&self) -> Result<(), String> {
         Ok(())
     }
     fn games_file(&self) -> PathBuf {

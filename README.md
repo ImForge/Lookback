@@ -81,6 +81,27 @@ Choose "Cut" in the menu below a clip to keep only the best part. The two pictur
 
 Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the microphone mixed into the PC's sound, because most apps only play one track. Lookback uploads nothing: it shows you the file, and you send it wherever you like.
 
+## Control from other programs
+
+A Stream Deck, a script or any other program can tell the running Lookback what to do:
+
+```powershell
+lookback clip       # Save a clip with the first length in the settings
+lookback clip 30    # Save the last 30 seconds
+lookback session    # Start to record everything, or stop it
+lookback status     # Show what Lookback is doing
+```
+
+On a Stream Deck, use the action that opens a program, with the full path of `lookback.exe` followed by one of these words.
+
+## New versions
+
+The General page can look for a newer version, and open the page to download it. This asks GitHub, and only when you click the button, or each time the window opens if you turn that on. Lookback uses the internet for nothing else.
+
+## Portable copy
+
+Put an empty file with the name `config.toml` next to `lookback.exe`. That copy then keeps its settings, list of games and logs in the same folder, for example on a USB drive, and does not start with Windows.
+
 ## HDR screens
 
 If HDR is on in Windows, clips still get normal colours, so they look right in every player and chat app. Very bright parts, such as the sun, keep their detail instead of turning into a white spot.

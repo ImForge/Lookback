@@ -19,7 +19,7 @@ use lookback_config::Config;
 use lookback_detect::{Games, open_programs};
 use lookback_mux::Starts;
 use lookback_storage::Library;
-use lookback_ui::{Picture, Program, Shrink, Status, System, TITLE, Window};
+use lookback_ui::{FindUpdate, Picture, Program, Shrink, Status, System, TITLE, Window};
 use windows::{
     Win32::UI::{
         Shell::{
@@ -33,7 +33,13 @@ use windows::{
     core::{HSTRING, PCWSTR},
 };
 
-use crate::{cli, files::Files, frame, library, session::screen_name, thumbnail, tray};
+use crate::{
+    cli,
+    files::{Files, Kind},
+    frame, library,
+    session::screen_name,
+    thumbnail, tray, update,
+};
 
 /// Opens the window, or brings it to the front.
 pub fn open(files: &Files) -> anyhow::Result<()> {
@@ -57,7 +63,7 @@ pub fn open(files: &Files) -> anyhow::Result<()> {
 /// Starts another copy of this program with the same settings file.
 fn start_again(files: &Files, argument: &str) -> anyhow::Result<()> {
     let mut command = Command::new(std::env::current_exe()?);
-    if !files.are_default {
+    if files.kind == Kind::Chosen {
         command.arg("--config").arg(&files.config);
     }
     command.arg(argument).spawn()?;
@@ -180,6 +186,18 @@ impl System for Outside {
         Games::add(&self.files.games, name, exe).map_err(|error| error.to_string())
     }
 
+    fn can_start_with_windows(&self) -> bool {
+        self.files.kind == Kind::Normal
+    }
+
+    fn update_finder(&self) -> FindUpdate {
+        || text(update::newer_version())
+    }
+
+    fn open_download_page(&self) -> Result<(), String> {
+        text(open_address(&HSTRING::from(update::DOWNLOAD_PAGE)))
+    }
+
     fn games_file(&self) -> PathBuf {
         self.files.games.clone()
     }
@@ -217,21 +235,38 @@ pub fn open_path(path: &Path) -> anyhow::Result<()> {
     if !path.exists() {
         bail!("{} does not exist", path.display());
     }
-    // SAFETY: the path is valid text, and the rest may be empty.
-    let result =
-        unsafe { ShellExecuteW(None, None, &HSTRING::from(path), None, None, SW_SHOWNORMAL) };
-    let code = result.0 as usize;
-    // For files like games.toml, Windows may not know a program.
-    const NO_PROGRAM: usize = 31;
-    match code {
+    let address = HSTRING::from(path);
+    match shell_open(&address) {
+        // For files like games.toml, Windows may not know a program.
         NO_PROGRAM if path.is_file() => {
             Command::new("notepad.exe").arg(path).spawn()?;
             Ok(())
         }
-        // Windows promises more than 32 when it worked.
-        33.. => Ok(()),
-        code => bail!("Windows could not open {} (error {code})", path.display()),
+        code => opened(&address, code),
     }
+}
+
+/// Opens a web page in the browser.
+fn open_address(address: &HSTRING) -> anyhow::Result<()> {
+    opened(address, shell_open(address))
+}
+
+const NO_PROGRAM: usize = 31;
+
+fn shell_open(address: &HSTRING) -> usize {
+    // SAFETY: the address is valid text, and the rest may be empty.
+    unsafe { ShellExecuteW(None, None, address, None, None, SW_SHOWNORMAL) }.0 as usize
+}
+
+fn opened(address: &HSTRING, code: usize) -> anyhow::Result<()> {
+    // Windows promises more than 32 when it worked.
+    if code <= 32 {
+        bail!(
+            "Windows could not open {} (error {code})",
+            address.to_string_lossy()
+        );
+    }
+    Ok(())
 }
 
 fn recycle(files: &[PathBuf]) -> anyhow::Result<()> {

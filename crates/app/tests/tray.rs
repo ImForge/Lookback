@@ -68,6 +68,22 @@ fn runs_in_the_tray_and_follows_the_settings_file() {
     wait_for(&mut running, &logs, "waiting for a game");
     assert!(clips.is_dir());
 
+    let ask = |wish: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lookback"));
+        let done = command.arg("--config").arg(&config).args(wish).output();
+        let done = done.unwrap();
+        let text = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        (done.status.success(), text)
+    };
+    assert_eq!(ask(&["status"]), (true, "Waiting for a game\n".to_owned()));
+    let (saved, text) = ask(&["clip", "3"]);
+    assert!(
+        !saved && text.contains("No game is being recorded"),
+        "{text}"
+    );
+    let (saved, text) = ask(&["clip", "99"]);
+    assert!(!saved && text.contains("Only the last 5 seconds"), "{text}");
+
     fs::write(&config, "[clip]\nlengths = []\n").unwrap();
     wait_for(&mut running, &logs, "The new settings do not work");
 

@@ -7,6 +7,8 @@ mod autostart;
 #[cfg(windows)]
 mod cli;
 #[cfg(windows)]
+mod control;
+#[cfg(windows)]
 mod files;
 #[cfg(windows)]
 mod frame;
@@ -24,6 +26,8 @@ mod session;
 mod thumbnail;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod update;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]

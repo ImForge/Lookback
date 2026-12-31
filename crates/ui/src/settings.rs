@@ -11,6 +11,7 @@ use crate::{
     games::Games,
     keys::{self, Pressed},
     theme::{self, AMBER, GREEN, RED, card, note},
+    updates::Updates,
     window::Page,
 };
 
@@ -99,6 +100,7 @@ impl Settings {
         page: Page,
         system: &dyn System,
         used_bytes: u64,
+        updates: &mut Updates,
     ) -> Result<(), String> {
         self.take_keys(ui);
         match page {
@@ -111,7 +113,7 @@ impl Settings {
             Page::Video => self.video(ui),
             Page::Sound => self.sound(ui),
             Page::Storage => self.storage(ui, system, used_bytes),
-            Page::General => return self.general(ui, system),
+            Page::General => return self.general(ui, system, updates),
         }
         Ok(())
     }
@@ -458,9 +460,22 @@ impl Settings {
         });
     }
 
-    fn general(&mut self, ui: &mut Ui, system: &dyn System) -> Result<(), String> {
+    fn general(
+        &mut self,
+        ui: &mut Ui,
+        system: &dyn System,
+        updates: &mut Updates,
+    ) -> Result<(), String> {
         let mut result = Ok(());
         card(ui, "Start", |ui| {
+            if !system.can_start_with_windows() {
+                note(
+                    ui,
+                    "This copy keeps its settings in a place of its own, so it does not start \
+                     with Windows.",
+                );
+                return;
+            }
             ui.checkbox(
                 &mut self.config.general.start_with_windows,
                 "Start Lookback when I sign in to Windows",
@@ -480,6 +495,10 @@ impl Settings {
                  notifications while you play in full screen.",
             );
         });
+        card(ui, "New versions", |ui| {
+            let automatic = &mut self.config.general.look_for_updates;
+            result = updates.show(ui, automatic, system);
+        });
         card(ui, "Help", |ui| {
             note(
                 ui,
@@ -488,7 +507,6 @@ impl Settings {
             if ui.button("Open log folder").clicked() {
                 result = system.open(&system.logs_folder());
             }
-            note(ui, concat!("Lookback ", env!("CARGO_PKG_VERSION")));
         });
         result
     }

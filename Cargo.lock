@@ -2180,6 +2180,7 @@ dependencies = [
  "lookback-storage",
  "lookback-ui",
  "rfd",
+ "serde_json",
  "tempfile",
  "tracing",
  "tracing-appender",

@@ -47,6 +47,7 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct General {
     pub start_with_windows: bool,
+    pub look_for_updates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,22 +134,22 @@ pub struct Profile {
 }
 
 impl Config {
-    /// Reads the settings, and creates the file if there is none.
+    /// Reads the settings, and fills the file if there is none or it is empty.
     pub fn load(path: &Path) -> Result<Self, Error> {
         let io_error = |source| Error::Io {
             path: path.to_owned(),
             source,
         };
         let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(text) if !text.trim().is_empty() => text,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(io_error(error)),
+            _ => {
                 if let Some(folder) = path.parent() {
                     fs::create_dir_all(folder).map_err(io_error)?;
                 }
                 fs::write(path, DEFAULT).map_err(io_error)?;
                 DEFAULT.to_owned()
             }
-            Err(error) => return Err(io_error(error)),
         };
         Self::parse(&text).map_err(|message| Error::Invalid {
             path: path.to_owned(),
@@ -380,6 +381,15 @@ mod tests {
         assert_eq!(Config::load(&path).unwrap(), first);
         // The promise that nothing is deleted unless asked.
         assert!(!first.storage.overwrite_oldest);
+    }
+
+    #[test]
+    fn an_empty_file_is_filled() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        fs::write(&path, " \n").unwrap();
+        Config::load(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT);
     }
 
     #[test]

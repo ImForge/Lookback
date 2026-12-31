@@ -11,8 +11,8 @@
 In this order, unless someone needs a later one badly:
 
 - Save a clip as a GIF
-- Updates from inside Lookback, and a version that keeps its settings next to it
-- Control from other programs, such as Stream Deck
+- Install a new version from inside Lookback
+- Save a clip by itself when something loud happens
 
 ## Not planned
 

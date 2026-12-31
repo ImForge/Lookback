@@ -5,6 +5,8 @@
 [general]
 # Start Lookback when you sign in to Windows. It then waits next to the clock.
 start_with_windows = true
+# Ask GitHub for a newer version whenever the window opens.
+look_for_updates = false
 
 [storage]
 # Where clips are saved. Leave it empty for the Lookback folder in Videos.

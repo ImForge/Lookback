@@ -14,7 +14,8 @@ use lookback_storage::{LongClip, size_text};
 
 use crate::{
     autostart,
-    files::Files,
+    control::{self, Answer, Asked, Wish},
+    files::{Files, Kind},
     hotkeys::{Hotkeys, Purpose, wait_for_messages},
     library, notify,
     session::{
@@ -48,6 +49,9 @@ struct Recording {
 pub fn run(files: Files) -> anyhow::Result<()> {
     notify::set_up();
     let mut watcher = Watcher::new(files)?;
+    let wishes = control::listen(&watcher.files)
+        .inspect_err(|error| tracing::warn!("other programs cannot control Lookback: {error:#}"))
+        .ok();
     tracing::info!("waiting for a game");
     loop {
         wait_for_messages();
@@ -63,6 +67,10 @@ pub fn run(files: Files) -> anyhow::Result<()> {
                 }
                 action => watcher.act(action),
             }
+        }
+        for Asked { wish, answer } in wishes.iter().flat_map(|wishes| wishes.try_iter()) {
+            // The other program may have given up.
+            let _ = answer.send(watcher.grant(wish));
         }
         let mouse = watcher.tray.mouse();
         if mouse.entered {
@@ -130,10 +138,10 @@ impl Watcher {
         Ok(watcher)
     }
 
-    /// Follows the setting. Copies with a settings file of their own, such as
-    /// for testing, never start with Windows.
+    /// Follows the setting. Portable copies and those with a settings file
+    /// of their own, such as for testing, never start with Windows.
     fn start_with_windows(&self) {
-        if !self.files.are_default {
+        if self.files.kind != Kind::Normal {
             return;
         }
         if let Err(error) = autostart::set(self.config.general.start_with_windows) {
@@ -165,6 +173,47 @@ impl Watcher {
         };
         if let Err(error) = result {
             self.problem("That did not work", &format!("{error:#}"));
+        }
+    }
+
+    /// Does what another program asked for.
+    fn grant(&mut self, wish: Wish) -> Answer {
+        let recording = self.recording.as_ref();
+        let game = recording.filter(|r| r.ended.is_none()).map(|r| &r.game);
+        match wish {
+            Wish::Status => Ok(match game {
+                Some(game) => format!("Recording {game}"),
+                None => "Waiting for a game".to_owned(),
+            }),
+            Wish::Clip(seconds) => {
+                let longest = self.config.longest_clip();
+                let usual = self
+                    .config
+                    .clip
+                    .lengths
+                    .first()
+                    .map_or(longest, |l| l.seconds);
+                let seconds = seconds.unwrap_or(usual);
+                if !(1..=longest).contains(&seconds) {
+                    return Err(format!("Only the last {longest} seconds are kept"));
+                }
+                let possible = recording.is_some();
+                self.ask_to_save(seconds);
+                match possible {
+                    true => Ok(format!("Saving the last {seconds} seconds")),
+                    false => Err("No game is being recorded right now".to_owned()),
+                }
+            }
+            Wish::Session => {
+                if game.is_none() {
+                    return Err("No game is being recorded right now".to_owned());
+                }
+                self.toggle_session();
+                Ok(match self.session_wanted {
+                    true => "Recording the whole session".to_owned(),
+                    false => "The session has ended".to_owned(),
+                })
+            }
         }
     }
 

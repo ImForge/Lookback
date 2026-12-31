@@ -23,7 +23,11 @@ use windows::{
     core::{HSTRING, w},
 };
 
-use crate::{files::Files, library, record, session, watch, window};
+use crate::{
+    control::{self, Wish},
+    files::{Files, Kind},
+    library, record, session, watch, window,
+};
 
 /// Starts Lookback without opening its window.
 pub const BACKGROUND: &str = "--background";
@@ -63,6 +67,15 @@ enum Command {
     },
     /// Record one window or screen, whatever it is, and save the last seconds on a hotkey
     Record(record::Options),
+    /// Tell the running Lookback to save a clip
+    Clip {
+        /// How many seconds; without it, the first length in the settings
+        seconds: Option<u64>,
+    },
+    /// Tell the running Lookback to start or stop recording everything
+    Session,
+    /// Show what the running Lookback is doing
+    Status,
     /// List saved clips and how much space they use
     Clips,
     /// Protect the newest clip from being deleted to make room
@@ -107,7 +120,7 @@ pub fn run() -> ExitCode {
 
 fn run_command(cli: Cli) -> anyhow::Result<()> {
     let files = match &cli.config {
-        Some(config) => Files::next_to(config)?,
+        Some(config) => Files::next_to(config, Kind::Chosen)?,
         None => Files::new()?,
     };
     let Some(command) = cli.command else {
@@ -165,6 +178,9 @@ fn run_command(cli: Cli) -> anyhow::Result<()> {
             );
         }
         Command::Record(options) => record::run(&options, load_config()?)?,
+        Command::Clip { seconds } => println!("{}", control::ask(&files, Wish::Clip(seconds))?),
+        Command::Session => println!("{}", control::ask(&files, Wish::Session)?),
+        Command::Status => println!("{}", control::ask(&files, Wish::Status)?),
         Command::Clips => library::list(&load_config()?)?,
         Command::Favorite { remove } => {
             let path = library::favorite(&load_config()?, !remove)?;

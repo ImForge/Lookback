@@ -14,6 +14,7 @@ use crate::{
     clips::Clips,
     settings::Settings,
     theme::{self, AMBER, FAINT, GREEN, RED},
+    updates::Updates,
 };
 
 /// How often to look for new clips and at what Lookback is doing.
@@ -48,6 +49,7 @@ pub struct Window {
     settings: Settings,
     status: Status,
     looked: Option<Instant>,
+    updates: Updates,
     /// Something that did not work, until the person clicks it away.
     problem: Option<String>,
 }
@@ -60,10 +62,14 @@ impl Window {
             settings: Settings::new(config),
             status: system.status(),
             looked: None,
+            updates: Updates::default(),
             problem: None,
             system: Box::new(system),
         };
         window.look();
+        if window.settings.in_use().general.look_for_updates {
+            window.updates.ask(window.system.as_ref());
+        }
         window
     }
 
@@ -129,6 +135,7 @@ impl Window {
                         self.page,
                         self.system.as_ref(),
                         self.clips.used_bytes(),
+                        &mut self.updates,
                     );
                     if let Err(problem) = result {
                         self.problem = Some(problem);
@@ -170,6 +177,12 @@ impl Window {
                     state(ui, "Not running", AMBER);
                 }
             }
+            if let Some(version) = self.updates.newer() {
+                let text = RichText::new(format!("Lookback {version} is out")).color(AMBER);
+                if ui.add(Button::new(text).frame(false)).clicked() {
+                    self.page = Page::General;
+                }
+            }
         });
     }
 }
@@ -209,7 +222,7 @@ pub(crate) mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::{Picture, Program, Shrink};
+    use crate::{FindUpdate, Picture, Program, Shrink};
 
     /// Remembers what the window asked for.
     #[derive(Clone)]
@@ -301,6 +314,15 @@ pub(crate) mod tests {
             self.asked.borrow_mut().push(format!("add {name} {exe}"));
             Ok(())
         }
+        fn can_start_with_windows(&self) -> bool {
+            true
+        }
+        fn update_finder(&self) -> FindUpdate {
+            || Ok(Some("9.1.0".to_owned()))
+        }
+        fn open_download_page(&self) -> Result<(), String> {
+            self.ask("open", Path::new("download page"))
+        }
         fn games_file(&self) -> PathBuf {
             "games.toml".into()
         }
@@ -344,6 +366,22 @@ pub(crate) mod tests {
         window.get_by_label(label).click();
         // The window asks to be drawn again after a while, so it never rests.
         window.run_steps(4);
+    }
+
+    #[test]
+    fn finds_new_versions_only_when_asked() {
+        let (mut window, fake) = window(false);
+        window.run_steps(4);
+        assert!(window.query_by_label("Lookback 9.1.0 is out").is_none());
+        click(&mut window, "General");
+        click(&mut window, "Look for a newer version");
+        let asked = Instant::now();
+        while window.query_by_label("Lookback 9.1.0 is out").is_none() {
+            assert!(asked.elapsed() < Duration::from_secs(5));
+            window.run_steps(2);
+        }
+        click(&mut window, "Open the download page");
+        assert_eq!(*fake.asked.borrow(), ["open download page"]);
     }
 
     fn names(window: &Harness<'static, Window>) -> Vec<&'static str> {
