@@ -305,21 +305,27 @@ impl App for Window {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         fs,
         path::{Path, PathBuf},
         rc::Rc,
+        sync::{
+            Arc,
+            atomic::AtomicBool,
+            mpsc::{Receiver, channel},
+        },
     };
 
     use eframe::egui::{Key, Modifiers, Role};
     use egui_kittest::{Harness, kittest::Queryable};
     use lookback_buffer::Packet;
+    use lookback_config::{Cloud, Place};
     use lookback_mux::{Movie, Video, write_mp4};
     use lookback_storage::{Details, Library, Rules};
     use tempfile::TempDir;
 
     use super::*;
-    use crate::{FindUpdate, Picture, Program, Shrink};
+    use crate::{CloudState, FindUpdate, Picture, Program, Shrink, Uploads};
 
     /// Remembers what the window asked for.
     #[derive(Clone)]
@@ -328,6 +334,7 @@ pub(crate) mod tests {
         asked: Rc<RefCell<Vec<String>>>,
         saved: Rc<RefCell<Vec<Config>>>,
         refuse: bool,
+        signed_in: Rc<Cell<bool>>,
     }
 
     impl Fake {
@@ -433,6 +440,37 @@ pub(crate) mod tests {
         fn open_download_page(&self) -> Result<(), String> {
             self.ask("open", Path::new("download page"))
         }
+        fn cloud(&self, cloud: Cloud) -> CloudState {
+            match cloud {
+                Cloud::GoogleDrive if self.signed_in.get() => CloudState::SignedIn,
+                Cloud::GoogleDrive => CloudState::SignedOut,
+                Cloud::OneDrive => CloudState::Missing,
+            }
+        }
+        fn sign_in(&self, _: Cloud, _: Arc<AtomicBool>) -> Receiver<Result<(), String>> {
+            let (send, done) = channel();
+            let result = if self.refuse {
+                Err("Google is closed".to_owned())
+            } else {
+                self.signed_in.set(true);
+                Ok(())
+            };
+            send.send(result).unwrap();
+            done
+        }
+        fn sign_out(&self, _: Cloud) -> Result<(), String> {
+            self.signed_in.set(false);
+            Ok(())
+        }
+        fn open_cloud(&self, cloud: Cloud) -> Result<(), String> {
+            self.ask("open", Path::new(cloud.id()))
+        }
+        fn uploads(&self) -> Uploads {
+            Uploads {
+                clip: Some((self.folder.path().join("Hades").join("boss.mp4"), 0.42)),
+                text: String::new(),
+            }
+        }
         fn games_file(&self) -> PathBuf {
             "games.toml".into()
         }
@@ -447,6 +485,7 @@ pub(crate) mod tests {
             asked: Rc::default(),
             saved: Rc::default(),
             refuse,
+            signed_in: Rc::default(),
         };
         let settings = tempfile::tempdir().unwrap();
         let config = Config::load(&settings.path().join("config.toml")).unwrap();
@@ -460,6 +499,7 @@ pub(crate) mod tests {
                 saved_at: saved_at as u64,
                 length_seconds: 30.0,
                 favorite: false,
+                upload_to: None,
             };
             library
                 .save(name, details, 100, |path| fs::write(path, [0; 100]))
@@ -717,6 +757,54 @@ pub(crate) mod tests {
         click(&mut window, "Add game");
         assert_eq!(*fake.asked.borrow(), ["add Little little.exe"]);
         assert!(window.query_by_label("Add game").is_none());
+    }
+
+    #[test]
+    fn clips_can_go_to_google_drive() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Storage");
+        click(&mut window, "OneDrive");
+        window.get_by_label("Nothing leaves this PC.");
+        click(&mut window, "Google Drive");
+        window.run_steps(6);
+        let storage = fake.saved.borrow().last().unwrap().storage.clone();
+        assert_eq!(storage.save_to, Place::GoogleDrive);
+        window.get_by_label_contains("wait on this PC until you sign in");
+        click(&mut window, "Sign in with Google");
+        window.get_by_label("Signed in to Google Drive");
+        click(&mut window, "Clips");
+        window.get_by_label("New clips go to Google Drive.");
+        click(&mut window, "Open Google Drive");
+        assert_eq!(*fake.asked.borrow(), ["open google-drive"]);
+        click(&mut window, "Storage");
+        click(&mut window, "Sign out");
+        window.get_by_label("Sign in with Google");
+    }
+
+    #[test]
+    fn a_failed_sign_in_says_why() {
+        let (mut window, _) = window(true);
+        click(&mut window, "Storage");
+        click(&mut window, "Google Drive");
+        click(&mut window, "Sign in with Google");
+        window.get_by_label("Google is closed");
+        window.get_by_label("Sign in with Google");
+    }
+
+    #[test]
+    fn a_waiting_clip_can_stay() {
+        let (mut window, fake) = window(false);
+        let boss = fake.folder.path().join("Hades").join("boss.json");
+        let text = fs::read_to_string(&boss).unwrap();
+        let waiting = text.replacen('{', "{ \"upload_to\": \"google-drive\",", 1);
+        fs::write(&boss, waiting).unwrap();
+        window.state_mut().looked = None;
+        window.run_steps(4);
+        window.get_by_label_contains("uploading, 42%");
+        click(&mut window, "More for boss");
+        click(&mut window, "Keep on this PC");
+        assert!(!fs::read_to_string(&boss).unwrap().contains("upload_to"));
+        assert!(window.query_by_label_contains("uploading").is_none());
     }
 
     #[test]

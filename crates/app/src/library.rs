@@ -27,6 +27,7 @@ pub fn list(config: &Config) -> anyhow::Result<()> {
     let clips = library.clips()?;
     for clip in &clips {
         let note = match &clip.details {
+            Some(details) if details.upload_to.is_some() => "waiting to be uploaded",
             Some(details) if details.favorite => "favorite",
             Some(_) => "",
             None => "not made by Lookback",

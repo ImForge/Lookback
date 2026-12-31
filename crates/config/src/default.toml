@@ -9,6 +9,12 @@ start_with_windows = true
 look_for_updates = false
 
 [storage]
+# Where new clips go: "pc", "google-drive" or "onedrive". For the last two, sign
+# in on the Storage page of the window. A clip then waits in the folder below
+# until its upload is complete, and is deleted from this PC after that.
+save_to = "pc"
+# Only upload while no game is open, so that uploads never slow down a game.
+upload_after_game = false
 # Where clips are saved. Leave it empty for the Lookback folder in Videos.
 # Write paths with single quotes, like 'D:\Clips'.
 folder = ''

@@ -2,12 +2,12 @@
 
 A lightweight, open source game clipper for Windows 10 and 11, written in Rust.
 
-Lookback keeps the last few seconds of your game in memory and saves them as an MP4 when you press a hotkey. There is no account, no cloud and no upload.
+Lookback keeps the last few seconds of your game in memory and saves them as an MP4 when you press a hotkey. Clips stay on your PC, unless you choose to send them to your own Google Drive or OneDrive.
 
 ![The Lookback window with example clips](docs/clips.png)
 
 - **Light:** about 0.5% of the processor and 57 MB of memory in a test that recorded a small window at 60 frames per second and kept the last 10 seconds. [All numbers, and what they leave out](BENCHMARKS.md).
-- **Private:** no account, no cloud, no uploads. Clips are normal MP4 files on your own disk.
+- **Private:** no Lookback account and no server of ours. Clips are normal MP4 files on your own disk, and nothing leaves your PC unless you turn that on. [Privacy](PRIVACY.md).
 - **Automatic:** it notices when a known game opens, and stops when it closes.
 - **Safe for your clips:** it never deletes anything unless you allow it.
 - **Complete:** cut clips without quality loss, make smaller copies for Discord, record whole sessions, and keep voice chat on its own track.
@@ -63,6 +63,23 @@ All clips together may use 5 GB by default. When a clip does not fit, Lookback r
 
 `lookback clips` lists your clips and the space they use. Each clip has a small `.json` file next to it with its details. Keep the two together.
 
+## Clips in Google Drive or OneDrive
+
+New clips stay on your PC by default. On the Storage page, "Where new clips go" can send them to your own Google Drive or OneDrive instead:
+
+1. Choose Google Drive or OneDrive.
+2. Click the button to sign in. Your browser opens, and you sign in on the page of Google or Microsoft. Lookback never sees your password.
+
+From then on, each new clip is uploaded right after you save it, into a folder for each game: `Lookback` in Google Drive, or `Apps\Lookback` in OneDrive. This includes whole sessions, which can be many gigabytes.
+
+- **A clip is on your PC until its upload is complete.** Lookback then compares the copy in the cloud with the one here, and only deletes the one here if they are the same. Without internet, or with a full drive, clips stay and Lookback tries again. This also works after a restart.
+- **Clips you already have stay where they are.** So do the smaller copies that "Share" makes.
+- **Uploads use your internet connection.** If a game gets slow after you save a clip, turn on "Upload only when no game is open".
+- **Changed your mind about one clip?** While it waits, choose "Keep on this PC" in the menu below it.
+- **Lookback can only see its own files there**, not the rest of your drive. "Sign out" forgets the account on this PC. To take the permission back everywhere, use the page for connected apps of your [Google](https://myaccount.google.com/connections) or [Microsoft](https://account.live.com/consent/Manage) account.
+
+OneDrive needs a personal account, not one from work or school. If the choices say "Not in this copy", the program was built without them: [docs/cloud-setup.md](docs/cloud-setup.md) explains how to add them.
+
 ## Moments that are not over yet
 
 On the Shortcuts page, Lookback can keep recording for a few seconds after you press the keys. Clips do not get longer: with 5 seconds, a clip of 30 has 25 seconds from before the keys and 5 from after.
@@ -83,7 +100,7 @@ Choose "Cut" in the menu below a clip to keep only the best part. The two pictur
 
 ## Sharing clips
 
-Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the first sound track, with everything in it. Lookback uploads nothing: it shows you the file, and you send it wherever you like.
+Chat apps refuse large files. Choose "Share" in the same menu to make a copy that fits in 10 MB, or any other size. It has the first sound track, with everything in it. Lookback does not send it anywhere: it shows you the file, and you send it wherever you like.
 
 ## Control from other programs
 
@@ -102,7 +119,7 @@ On a Stream Deck, use the action that opens a program, with the full path of `lo
 
 ## New versions
 
-The General page can look for a newer version, and open the page to download it. This asks GitHub, and only when you click the button, or each time the window opens if you turn that on. Lookback uses the internet for nothing else.
+The General page can look for a newer version, and open the page to download it. This asks GitHub, and only when you click the button, or each time the window opens if you turn that on. Apart from this, Lookback only uses the internet to upload clips, if you turned that on.
 
 ## Portable copy
 
@@ -138,6 +155,7 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | `crates/mux` | Writes compressed video and sound into an MP4 file, and cuts such files |
 | `crates/recorder` | Joins the parts above and saves clips |
 | `crates/storage` | Applies the storage limit and keeps track of saved clips |
+| `crates/cloud` | Signs in to Google Drive and OneDrive, and uploads clips |
 | `crates/config` | Reads and writes the settings file |
 | `crates/ui` | The window with clips and settings |
 | `crates/app` | The `lookback` program: tray icon, hotkeys, notifications and commands |

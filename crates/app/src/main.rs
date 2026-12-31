@@ -3,6 +3,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod account;
+#[cfg(windows)]
 mod autostart;
 #[cfg(windows)]
 mod cli;
@@ -28,6 +30,8 @@ mod thumbnail;
 mod tray;
 #[cfg(windows)]
 mod update;
+#[cfg(windows)]
+mod upload;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]

@@ -42,13 +42,13 @@ mux       an MP4 file, when you press the hotkey
 storage   is there room for it, and where does it go
 ```
 
-`recorder` runs the middle part on background threads. `config` reads and writes the settings file, `ui` draws the window, and `app` ties everything to the tray icon and hotkeys. The start of each `lib.rs` says more.
+`recorder` runs the middle part on background threads. `cloud` brings clips to Google Drive or OneDrive. `config` reads and writes the settings file, `ui` draws the window, and `app` ties everything to the tray icon and hotkeys. The start of each `lib.rs` says more.
 
 Three rules hold everywhere:
 
 - **Never touch the game.** No injecting code, no hooking, no opening its process. Anti-cheat software would be right to object.
-- **Never lose a clip.** New clips are complete before old ones are deleted, and nothing is deleted unless the person asked for it.
-- **Nothing leaves the PC.** No accounts, no uploads, no statistics.
+- **Never lose a clip.** A clip that goes to a cloud is deleted here only after its copy there was checked. New clips are complete before old ones are deleted, and nothing is deleted unless the person asked for it.
+- **Nothing leaves the PC unless the person asks.** Clips only go to their own Google Drive or OneDrive, and only after they choose that. No servers of ours and no statistics.
 
 ## Testing
 
@@ -64,7 +64,7 @@ GitHub runs the same three on Windows and Linux for every pull request.
 
 **Without Windows**, the storage rules, settings, window, buffer, MP4 writer, list of games and sound timing can be built and tested. `cargo run -p lookback-ui --example window` opens the window with example clips. Check the rest with `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc`.
 
-Tests must never record a microphone.
+Tests must never record a microphone, and never use a real account: `crates/cloud/src/tests.rs` has a small server that behaves like Google Drive and OneDrive.
 
 `cargo bench -p lookback-mux` measures the parts that run for every frame and every save. Run it before and after a change to them.
 

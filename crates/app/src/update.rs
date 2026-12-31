@@ -1,5 +1,5 @@
-//! Looks for a newer version on GitHub. This is the only thing in Lookback that
-//! uses the internet, and it only happens if the person wants it.
+//! Looks for a newer version on GitHub, which only happens if the person wants
+//! it.
 
 use anyhow::Context;
 use windows::{

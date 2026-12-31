@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    path::Path,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -10,19 +11,20 @@ use lookback_capture::Target;
 use lookback_config::Config;
 use lookback_detect::{Games, find_running};
 use lookback_recorder::Recorder;
-use lookback_storage::{LongClip, size_text};
+use lookback_storage::{Clip, LongClip, size_text};
 
 use crate::{
-    autostart,
+    account, autostart,
     control::{self, Answer, Asked, Wish},
     files::{Files, Kind},
     hotkeys::{Hotkeys, Purpose, wait_for_messages},
     library, notify,
     session::{
-        Microphone, Waiting, find_screen, recover_sessions, save_clip, start, start_session,
-        stop_session, talk_keys,
+        Microphone, Waiting, destination, find_screen, recover_sessions, save_clip, start,
+        start_session, stop_session, talk_keys,
     },
     tray::{Action, Tray},
+    upload::{News, Uploader},
     window,
 };
 
@@ -82,6 +84,7 @@ pub fn run(files: Files) -> anyhow::Result<()> {
         watcher.save_waiting(false);
         watcher.follow_recording();
         watcher.follow_session();
+        watcher.follow_uploads();
         if Instant::now() >= watcher.look_at {
             watcher.look_at = Instant::now() + LOOK_EVERY;
             watcher.follow_settings();
@@ -102,6 +105,7 @@ struct Watcher {
     tray: Tray,
     recording: Option<Recording>,
     microphone: Microphone,
+    uploader: Uploader,
     /// Whether there should be a session, as soon as there is something to
     /// record.
     session_wanted: bool,
@@ -124,6 +128,7 @@ impl Watcher {
             tray: Tray::new(&config.clip.lengths)?,
             recording: None,
             microphone: Microphone::new(),
+            uploader: Uploader::start(&files),
             session_wanted: config.session.automatic,
             look_at: Instant::now(),
             failed: None,
@@ -138,6 +143,7 @@ impl Watcher {
         watcher.show_recording();
         watcher.start_with_windows();
         watcher.recover_sessions();
+        watcher.upload();
         Ok(watcher)
     }
 
@@ -302,6 +308,9 @@ impl Watcher {
         match save_clip(&recording.recorder, &self.config, &title, seconds) {
             Ok(saved) => {
                 let mut text = format!("The last {:.0} seconds", saved.seconds);
+                if let Some(next) = self.next_stop(&saved.clip) {
+                    text = format!("{text}. {next}");
+                }
                 if let Some(warning) = saved.warning {
                     text = format!("{text}. {warning}");
                 }
@@ -309,12 +318,48 @@ impl Watcher {
                     &self.config.notifications,
                     &format!("Clip saved: {title}"),
                     &text,
-                    &saved.clip.path,
+                    stays(&saved.clip),
                 );
+                self.upload();
             }
             Err(error) => self.problem("The clip was not saved", &format!("{error:#}")),
         }
         self.show_usage();
+    }
+
+    /// Tells what happens with a clip that does not stay on this PC.
+    fn next_stop(&self, clip: &Clip) -> Option<String> {
+        let cloud = destination(clip)?;
+        let name = cloud.name();
+        Some(if !account::is_signed_in(&self.files, cloud) {
+            format!("It waits on this PC until you sign in to {name}")
+        } else if self.settings.storage.upload_after_game {
+            format!("It goes to {name} when you close the game")
+        } else {
+            format!("It goes to {name} now")
+        })
+    }
+
+    /// Lets the uploads know what changed. A whole screen is recorded all the
+    /// time, so that does not count as a game.
+    fn upload(&self) {
+        let running = self.recording.as_ref().is_some_and(|r| r.ended.is_none());
+        let playing = running && self.config.capture.screen == 0;
+        self.uploader.follow(&self.settings, playing);
+    }
+
+    fn follow_uploads(&self) {
+        let notifications = &self.settings.notifications;
+        for news in self.uploader.news() {
+            match news {
+                News::Uploaded { cloud, name, link } => {
+                    let title = format!("Now in {}", cloud.name());
+                    notify::uploaded(notifications, &title, &name, link.as_deref());
+                    self.show_usage();
+                }
+                News::Problem { title, text } => self.problem(&title, &text),
+            }
+        }
     }
 
     /// What a clip is named after. A whole screen may show a game.
@@ -352,6 +397,7 @@ impl Watcher {
         }
         self.tray.allow_saving(self.recording.is_some());
         self.show_session();
+        self.upload();
     }
 
     fn show_session(&self) {
@@ -418,21 +464,24 @@ impl Watcher {
         let Some(long) = recording.session.take() else {
             return;
         };
+        let game = recording.game.clone();
         match stop_session(&mut recording.recorder, &self.config, long) {
             Ok((clip, why)) => {
                 let seconds = clip.details.as_ref().map_or(0.0, |d| d.length_seconds);
                 let (minutes, seconds) = (seconds as u64 / 60, seconds as u64 % 60);
                 let text = format!(
-                    "{minutes}:{seconds:02} long, {}. {}",
+                    "{minutes}:{seconds:02} long, {}. {} {}",
                     size_text(clip.bytes),
-                    why.unwrap_or_default()
+                    why.unwrap_or_default(),
+                    self.next_stop(&clip).unwrap_or_default()
                 );
                 notify::saved(
                     &self.config.notifications,
-                    &format!("Session saved: {}", recording.game),
+                    &format!("Session saved: {game}"),
                     text.trim_end(),
-                    &clip.path,
+                    stays(&clip),
                 );
+                self.upload();
             }
             Err(error) => self.problem("The session was not saved", &format!("{error:#}")),
         }
@@ -450,7 +499,7 @@ impl Watcher {
                         &self.config.notifications,
                         title,
                         "You find it with your clips.",
-                        &clip.path,
+                        stays(&clip),
                     );
                 }
             }
@@ -597,6 +646,11 @@ impl Watcher {
         self.show_recording();
         Ok(())
     }
+}
+
+/// The place of a clip, if it stays on this PC.
+fn stays(clip: &Clip) -> Option<&Path> {
+    destination(clip).is_none().then_some(&clip.path)
 }
 
 /// Keys that another program has are reported, and the others still work.

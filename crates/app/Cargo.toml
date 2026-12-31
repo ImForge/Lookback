@@ -20,6 +20,7 @@ directories.workspace = true
 global-hotkey.workspace = true
 lookback-audio.workspace = true
 lookback-capture.workspace = true
+lookback-cloud.workspace = true
 lookback-config.workspace = true
 lookback-detect.workspace = true
 lookback-encode.workspace = true
@@ -42,6 +43,7 @@ windows = { workspace = true, features = [
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

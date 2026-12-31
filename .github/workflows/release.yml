@@ -26,6 +26,12 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - name: Build
+        # docs/cloud-setup.md explains these. Without them, the program works, but
+        # cannot upload clips. They end up in the program, so they are no secrets.
+        env:
+          LOOKBACK_GOOGLE_ID: ${{ vars.LOOKBACK_GOOGLE_ID }}
+          LOOKBACK_GOOGLE_SECRET: ${{ vars.LOOKBACK_GOOGLE_SECRET }}
+          LOOKBACK_MICROSOFT_ID: ${{ vars.LOOKBACK_MICROSOFT_ID }}
         run: cargo build --release --locked -p lookback
       - name: Collect the program and its checksum
         shell: bash

@@ -16,6 +16,7 @@ fn details(saved_at: u64) -> Details {
         saved_at,
         length_seconds: 30.0,
         favorite: false,
+        upload_to: None,
     }
 }
 
@@ -170,4 +171,58 @@ fn long_recordings_are_found_again_after_a_crash() {
     assert_eq!(library.clips().unwrap().len(), 1);
     library.drop_long(&broken);
     assert_eq!(names(&folder), ["a.json", "a.mp4"]);
+}
+
+fn for_cloud(saved_at: u64) -> Details {
+    Details {
+        upload_to: Some("google-drive".to_owned()),
+        ..details(saved_at)
+    }
+}
+
+fn save_for_cloud(library: &Library, name: &str, saved_at: u64, bytes: usize) -> Result<(), Error> {
+    let write = |path: &Path| fs::write(path, vec![0; bytes]);
+    library
+        .save(name, for_cloud(saved_at), bytes as u64, write)
+        .map(|_| ())
+}
+
+#[test]
+fn clips_for_a_cloud_and_others_do_not_push_each_other_out() {
+    let (folder, library) = open(RULES);
+    save(&library, "old", 1, 90).unwrap();
+    save_for_cloud(&library, "a", 2, 60).unwrap();
+    // Waiting clips have the same limit, and never replace each other.
+    let refused = save_for_cloud(&library, "b", 3, 60);
+    assert!(matches!(refused, Err(Error::Refused(Refusal::Full { .. }))));
+    // A new clip for this PC only replaces the one that is here to stay.
+    save(&library, "new", 4, 30).unwrap();
+    assert_eq!(names(&folder), ["a.json", "a.mp4", "new.json", "new.mp4"]);
+    assert_eq!(library.waiting().unwrap().len(), 1);
+}
+
+#[test]
+fn an_uploaded_clip_leaves_this_pc() {
+    let (folder, library) = open(RULES);
+    save_for_cloud(&library, "a", 1, 10).unwrap();
+    let clip = library.waiting().unwrap().remove(0);
+    assert!(library.finish_upload(&clip).unwrap());
+    assert!(!folder.path().join("Test").exists());
+    assert!(!library.finish_upload(&clip).unwrap(), "it is gone already");
+}
+
+#[test]
+fn a_clip_stays_if_it_changed_during_the_upload() {
+    let (folder, library) = open(RULES);
+    save_for_cloud(&library, "a", 1, 10).unwrap();
+    save_for_cloud(&library, "b", 2, 10).unwrap();
+    save(&library, "c", 3, 10).unwrap();
+    let waiting = library.waiting().unwrap();
+    library.keep_here(&mut waiting[0].clone()).unwrap();
+    fs::write(folder.path().join("Test/b.mp4"), [0; 11]).unwrap();
+    for clip in library.clips().unwrap().iter().chain(&waiting) {
+        let changed = clip.path.ends_with("b.mp4") && clip.bytes == 11;
+        assert!(changed || !library.finish_upload(clip).unwrap());
+    }
+    assert_eq!(library.clips().unwrap().len(), 3);
 }

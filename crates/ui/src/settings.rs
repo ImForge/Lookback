@@ -10,6 +10,7 @@ use lookback_config::{Audio, Capture, Config, Length, Profile};
 
 use crate::{
     System,
+    cloud::Accounts,
     games::Games,
     keys::{self, Pressed},
     theme::{self, AMBER, GREEN, RED, card, line, note, row},
@@ -48,6 +49,7 @@ pub struct Settings {
     /// What is waiting for its new keys.
     choosing_keys: Option<KeysFor>,
     games: Games,
+    accounts: Accounts,
     /// Changes that are not saved yet, and since when they are like this.
     changing: Option<(Config, f64)>,
     /// The settings before they were last saved, and when that was.
@@ -65,6 +67,7 @@ impl Settings {
             config,
             choosing_keys: None,
             games: Games::default(),
+            accounts: Accounts::default(),
             changing: None,
             before: None,
             error: None,
@@ -497,7 +500,11 @@ impl Settings {
     }
 
     fn storage(&mut self, ui: &mut Ui, system: &dyn System, used_bytes: u64) {
-        card(ui, "Space for clips", |ui| {
+        card(ui, "Where new clips go", |ui| {
+            let storage = &mut self.config.storage;
+            self.accounts.show(ui, storage, system);
+        });
+        card(ui, "Space for clips on this PC", |ui| {
             ui.label(theme::space_text(&self.config, used_bytes));
             theme::space_bar(ui, &self.config, used_bytes);
             ui.add_space(4.0);

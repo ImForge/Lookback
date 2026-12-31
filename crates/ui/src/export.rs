@@ -177,6 +177,8 @@ fn make(
 ) -> Result<PathBuf, String> {
     let mut details = clip.details.clone().ok_or("Lookback did not make this")?;
     details.favorite = false;
+    // The person wants to send this file, so it stays here.
+    details.upload_to = None;
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     details.saved_at = now.map_or(details.saved_at, |now| now.as_millis() as u64);
     let max_bytes = megabytes * MB;

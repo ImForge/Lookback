@@ -1,0 +1,28 @@
+[package]
+name = "lookback-cloud"
+description = "Signs in to Google Drive and OneDrive, and uploads clips there"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+lookback-config.workspace = true
+percent-encoding.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+# Windows has its own encryption for connections, which stays up to date with
+# it. The tests talk to a server on the same PC, without encryption.
+[target.'cfg(windows)'.dependencies]
+ureq = { workspace = true, features = ["native-tls-no-default", "win-system-proxy"] }

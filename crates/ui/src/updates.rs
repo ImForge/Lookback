@@ -98,8 +98,7 @@ impl Updates {
             ui,
             automatic,
             "Look whenever this window opens",
-            "This asks GitHub, where Lookback is made. Lookback uses the internet for nothing \
-             else.",
+            "This asks GitHub, where Lookback is made.",
         );
         result
     }
