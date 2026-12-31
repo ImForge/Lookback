@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use windows::Win32::{
+    Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
     Media::Audio::*,
     System::{
-        Com::{CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUsage, CoTaskMemFree},
+        Com::{CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUsage, CoTaskMemFree, STGM_READ},
         Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
     },
 };
@@ -15,12 +16,13 @@ use crate::{CHANNELS, SAMPLE_RATE, program};
 /// We only miss something if we fall this far behind.
 const BUFFER_LENGTH: i64 = 2_000_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// Everything that plays on the default speakers or headphones.
     PcSound,
-    /// The default microphone.
-    Microphone,
+    /// The microphone with this name. Without a name, or while that one is not
+    /// there, the one that Windows uses.
+    Microphone(String),
     /// What one program plays, together with the programs it started. It is
     /// named by its process id.
     Program(u32),
@@ -67,7 +69,7 @@ impl Capture {
         // Let Windows convert from whatever format the device uses.
         let mut flags =
             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        if source != Source::Microphone {
+        if !matches!(source, Source::Microphone(_)) {
             // "Loopback" records what a speaker plays.
             flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
@@ -76,14 +78,14 @@ impl Capture {
         // before anything else is asked of it.
         unsafe {
             CoIncrementMTAUsage()?;
-            let (client, device_id) = match source {
-                Source::PcSound | Source::Microphone => {
-                    let device = default_device(source)?;
+            let (client, device_id) = match &source {
+                Source::PcSound | Source::Microphone(_) => {
+                    let device = find_device(&source)?;
                     let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
                     (client, Some(device_id(&device)?))
                 }
-                Source::Program(id) => (program::client(id, true)?, None),
-                Source::AllExcept(id) => (program::client(id, false)?, None),
+                Source::Program(id) => (program::client(*id, true)?, None),
+                Source::AllExcept(id) => (program::client(*id, false)?, None),
             };
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
@@ -139,14 +141,14 @@ impl Capture {
         Ok(())
     }
 
-    /// Whether the person has since switched to another device, for example by
+    /// Whether there is now a better device, because the person switched to another device, for example by
     /// plugging in headphones.
     pub fn is_outdated(&self) -> bool {
         let Some(old) = &self.device_id else {
             return false;
         };
         // SAFETY: COM was started in `start`.
-        let current = unsafe { default_device(self.source).and_then(|d| device_id(&d)) };
+        let current = unsafe { find_device(&self.source).and_then(|d| device_id(&d)) };
         current.is_ok_and(|id| id != *old)
     }
 }
@@ -158,15 +160,49 @@ impl Drop for Capture {
     }
 }
 
+/// The names of all connected microphones, as in Windows' sound settings.
+pub fn microphones() -> Result<Vec<String>> {
+    // SAFETY: COM is started first.
+    unsafe {
+        CoIncrementMTAUsage()?;
+        let found = all_microphones()?;
+        Ok(found.into_iter().map(|(name, _)| name).collect())
+    }
+}
+
 /// # Safety
 /// COM must be running.
-unsafe fn default_device(source: Source) -> Result<IMMDevice> {
-    let flow = match source {
-        Source::Microphone => eCapture,
-        _ => eRender,
+unsafe fn all_microphones() -> Result<Vec<(String, IMMDevice)>> {
+    // SAFETY: the caller started COM, and the numbers are below the count.
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let devices = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        (0..devices.GetCount()?)
+            .map(|number| {
+                let device = devices.Item(number)?;
+                let about = device.OpenPropertyStore(STGM_READ)?;
+                let name = about.GetValue(&PKEY_Device_FriendlyName)?.to_string();
+                Ok((name, device))
+            })
+            .collect()
+    }
+}
+
+/// # Safety
+/// COM must be running.
+unsafe fn find_device(source: &Source) -> Result<IMMDevice> {
+    let (flow, wanted) = match source {
+        Source::Microphone(name) => (eCapture, name.as_str()),
+        _ => (eRender, ""),
     };
     // SAFETY: the caller started COM.
     unsafe {
+        if !wanted.is_empty()
+            && let Ok(all) = all_microphones()
+            && let Some((_, device)) = all.into_iter().find(|(name, _)| name == wanted)
+        {
+            return Ok(device);
+        }
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         devices.GetDefaultAudioEndpoint(flow, eConsole)
     }

@@ -30,6 +30,8 @@ Windows may put the icon behind the small arrow next to the clock. Starting Look
 
 Clips have the PC's sound and your microphone. The window shows whether the microphone is recorded, and a click there leads to the switch that turns it off. The first sound track has both together, because most players only play that one. Both also get a track of their own, which you can use in a video editor instead.
 
+The Sound page lets you choose the microphone, and shows with a moving bar whether it hears you. If you hold a key to talk in your games, choose "Record it only while I hold my talk key" and pick the same key there. Lookback only looks whether the key is down, so it keeps working in the game.
+
 "Keep voice chat apart" on the Sound page adds two more tracks: one with only voice chat, such as Discord, and one with everything except that. The first track still has all of it, so clips sound right everywhere.
 
 Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --help` lists options for a single run.
@@ -65,7 +67,9 @@ All clips together may use 5 GB by default. When a clip does not fit, Lookback r
 
 On the Shortcuts page, Lookback can keep recording for a few seconds after you press the keys. Clips do not get longer: with 5 seconds, a clip of 30 has 25 seconds from before the keys and 5 from after.
 
-The same page has keys that turn the microphone in your clips off and on, or that you hold to talk. Its volume is on the Sound page.
+The same page has keys that turn the microphone in your clips off and on. Its volume and your talk keys are on the Sound page.
+
+Every change saves itself, and "Undo" takes the last one back.
 
 ## Whole sessions
 
@@ -75,7 +79,7 @@ If the PC crashes, you lose at most the last few seconds: Lookback repairs the f
 
 ## Cutting clips
 
-Choose "Cut" in the menu below a clip to keep only the best part. The two pictures show the first and last moment that stay. The result is a new clip, and the first one stays as it is. Nothing is compressed again, so this takes a moment and loses no quality.
+Choose "Cut" in the menu below a clip to keep only the best part. The two pictures show the first and last moment that stay. Save them as a new clip, or replace the original, which then goes to the Recycle Bin. Nothing is compressed again, so this takes a moment and loses no quality.
 
 ## Sharing clips
 

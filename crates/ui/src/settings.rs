@@ -1,10 +1,12 @@
 //! The pages with settings.
 
+use std::time::Duration;
+
 use eframe::egui::{
-    Button, Checkbox, CollapsingHeader, ComboBox, DragValue, RichText, Role, Slider,
-    SliderClamping, TextEdit, Ui, WidgetInfo,
+    Align2, Area, Button, CollapsingHeader, ComboBox, DragValue, Frame, Id, Order, RichText, Role,
+    Slider, SliderClamping, TextEdit, Ui, WidgetInfo,
 };
-use lookback_config::{Capture, Config, Length, Profile};
+use lookback_config::{Audio, Capture, Config, Length, Profile};
 
 use crate::{
     System,
@@ -22,6 +24,12 @@ const PRESETS: [(&str, u32, u32, u32); 3] = [
     ("High quality", 1440, 60, 40),
 ];
 
+/// How long settings stay the same before they are saved, in seconds.
+const SAVE_AFTER: f64 = 0.4;
+
+/// How long to show that they were.
+const SHOW_SAVED: f64 = 6.0;
+
 /// What new keys are for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeysFor {
@@ -29,6 +37,8 @@ enum KeysFor {
     Length(Option<usize>, usize),
     Session,
     Microphone,
+    /// The place in the list of keys to talk with. One past its end adds one.
+    Talk(usize),
 }
 
 pub struct Settings {
@@ -38,8 +48,14 @@ pub struct Settings {
     /// What is waiting for its new keys.
     choosing_keys: Option<KeysFor>,
     games: Games,
+    /// Changes that are not saved yet, and since when they are like this.
+    changing: Option<(Config, f64)>,
+    /// The settings before they were last saved, and when that was.
+    before: Option<(Config, f64)>,
     /// Why saving failed.
     error: Option<String>,
+    /// Whether the person tries their microphone, and how loud it is.
+    trying: Option<f32>,
 }
 
 impl Settings {
@@ -49,7 +65,10 @@ impl Settings {
             config,
             choosing_keys: None,
             games: Games::default(),
+            changing: None,
+            before: None,
             error: None,
+            trying: None,
         }
     }
 
@@ -68,38 +87,104 @@ impl Settings {
         &self.saved
     }
 
-    pub fn needs_attention(&self) -> bool {
-        self.config != self.saved
-    }
-
-    pub fn stop_choosing_keys(&mut self) {
+    /// Call this when another page opens.
+    pub fn leave_page(&mut self, system: &dyn System) {
         self.choosing_keys = None;
+        if self.trying.take().is_some() {
+            system.stop_listening();
+        }
     }
 
-    /// Returns true when new settings were saved.
-    pub fn save_bar(&mut self, ui: &mut Ui, system: &dyn System) -> bool {
-        let mistake = self.config.check().err();
-        let mut saved = false;
-        ui.horizontal_wrapped(|ui| {
-            let button = theme::main_button("Save changes");
-            if ui.add_enabled(mistake.is_none(), button).clicked() {
-                self.error = system.save_settings(&self.config).err();
-                if self.error.is_none() {
-                    self.saved = self.config.clone();
-                    saved = true;
+    /// Saves what the person changed, as soon as they are done with it. Returns
+    /// true when new settings were saved.
+    pub fn save(&mut self, ui: &Ui, system: &dyn System) -> bool {
+        let now = ui.input(|input| input.time);
+        if self.config == self.saved {
+            self.changing = None;
+            return false;
+        }
+        // Not in the middle of moving a slider or typing.
+        let busy = ui.ctx().egui_is_using_pointer() || ui.ctx().egui_wants_keyboard_input();
+        let settled = match &self.changing {
+            Some((config, since)) if *config == self.config && !busy => now - since >= SAVE_AFTER,
+            same => {
+                if same
+                    .as_ref()
+                    .is_none_or(|(config, _)| *config != self.config)
+                {
+                    self.error = None;
                 }
+                self.changing = Some((self.config.clone(), now));
+                false
             }
-            if ui.button("Undo").clicked() {
-                self.config = self.saved.clone();
-                self.choosing_keys = None;
-                self.error = None;
-            }
-            match mistake.as_ref().or(self.error.as_ref()) {
-                Some(problem) => ui.colored_label(RED, problem),
-                None => ui.label("You have changes that are not saved yet."),
-            };
+        };
+        if !settled {
+            ui.request_repaint_after(Duration::from_secs_f64(SAVE_AFTER));
+            return false;
+        }
+        // A failure is shown until the person changes something or tries again.
+        self.error.is_none() && self.save_now(system, now)
+    }
+
+    /// Saves without waiting, for when the window closes.
+    pub fn finish(&mut self, system: &dyn System) {
+        if self.config != self.saved {
+            self.save_now(system, 0.0);
+        }
+    }
+
+    fn save_now(&mut self, system: &dyn System, now: f64) -> bool {
+        let checked = self.config.check().map_err(|error| error.to_string());
+        self.error = checked
+            .and_then(|()| system.save_settings(&self.config))
+            .err();
+        if self.error.is_some() {
+            return false;
+        }
+        let before = std::mem::replace(&mut self.saved, self.config.clone());
+        self.before = Some((before, now));
+        true
+    }
+
+    /// Says in a corner that changes were saved, or why not.
+    pub fn show_saved(&mut self, ui: &Ui) {
+        let now = ui.input(|input| input.time);
+        if self.error.is_none()
+            && self
+                .before
+                .as_ref()
+                .is_none_or(|(_, at)| now - at > SHOW_SAVED)
+        {
+            self.before = None;
+            return;
+        }
+        let corner = Area::new(Id::unique("saved")).anchor(Align2::RIGHT_BOTTOM, [-20.0, -20.0]);
+        corner.order(Order::Foreground).show(ui.ctx(), |ui| {
+            Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| match &self.error {
+                    Some(error) => {
+                        ui.colored_label(RED, format!("Not saved: {error}"));
+                        if ui.button("Undo").clicked() {
+                            self.config = self.saved.clone();
+                            self.choosing_keys = None;
+                            self.error = None;
+                        } else if ui.button("Try again").clicked() {
+                            self.error = None;
+                        }
+                    }
+                    None => {
+                        ui.colored_label(GREEN, "Saved");
+                        if ui.button("Undo").clicked()
+                            && let Some((before, _)) = self.before.take()
+                        {
+                            self.config = before;
+                            self.choosing_keys = None;
+                        }
+                    }
+                });
+            });
         });
-        saved
+        ui.request_repaint_after(Duration::from_secs(1));
     }
 
     pub fn page(
@@ -119,7 +204,7 @@ impl Settings {
             }
             Page::Shortcuts => self.shortcuts(ui),
             Page::Video => self.video(ui),
-            Page::Sound => self.sound(ui),
+            Page::Sound => self.sound(ui, system),
             Page::Storage => self.storage(ui, system, used_bytes),
             Page::General => return self.general(ui, system, updates),
         }
@@ -131,9 +216,24 @@ impl Settings {
         let Some(purpose) = self.choosing_keys else {
             return;
         };
-        match ui.input(keys::pressed) {
+        let pressed = match purpose {
+            KeysFor::Talk(_) => ui.input(keys::pressed_to_talk),
+            _ => ui.input(keys::pressed),
+        };
+        match pressed {
             Some(Pressed::Hotkey(keys)) => {
                 let place = match purpose {
+                    KeysFor::Talk(i) => {
+                        let list = &mut self.config.audio.talk_keys;
+                        self.choosing_keys = None;
+                        if list.contains(&keys) {
+                            return;
+                        }
+                        if i == list.len() {
+                            list.push(String::new());
+                        }
+                        &mut list[i]
+                    }
                     KeysFor::Length(None, i) => &mut self.config.clip.lengths[i].hotkey,
                     KeysFor::Length(Some(profile), i) => {
                         &mut self.config.games.profiles[profile].lengths[i].hotkey
@@ -214,11 +314,7 @@ impl Settings {
             let audio = &mut self.config.audio;
             let choosing = &mut self.choosing_keys;
             ui.horizontal(|ui| {
-                ui.label(if audio.push_to_talk {
-                    "Hold to talk"
-                } else {
-                    "Turn it off and on with"
-                });
+                ui.label("Turn it off and on with");
                 optional_keys(
                     ui,
                     choosing,
@@ -226,13 +322,6 @@ impl Settings {
                     &mut audio.microphone_hotkey,
                 );
             });
-            ui.add_enabled(
-                !audio.microphone_hotkey.is_empty(),
-                Checkbox::new(
-                    &mut audio.push_to_talk,
-                    "Only record it while I hold the keys",
-                ),
-            );
             let text = if audio.microphone {
                 "This is only about your clips. Your friends in voice chat still hear you."
             } else {
@@ -364,7 +453,7 @@ impl Settings {
         );
     }
 
-    fn sound(&mut self, ui: &mut Ui) {
+    fn sound(&mut self, ui: &mut Ui, system: &dyn System) {
         let audio = &mut self.config.audio;
         card(ui, "What to record", |ui| {
             ui.checkbox(&mut audio.pc_sound, "Record the PC's sound");
@@ -379,6 +468,7 @@ impl Settings {
                  mute it later in a video editor.",
             );
             if audio.microphone {
+                choose_microphone(ui, &mut audio.microphone_name, system);
                 ui.horizontal(|ui| {
                     let label = ui.label("Microphone volume");
                     ui.add(
@@ -388,6 +478,10 @@ impl Settings {
                     )
                     .labelled_by(label.id);
                 });
+                try_microphone(ui, &mut self.trying, audio, system);
+                choose_when(ui, &mut self.choosing_keys, audio);
+            } else if self.trying.take().is_some() {
+                system.stop_listening();
             }
             ui.checkbox(&mut audio.voice_chat, "Keep voice chat apart");
             note(
@@ -504,6 +598,106 @@ impl Settings {
             }
         });
         result
+    }
+}
+
+fn choose_microphone(ui: &mut Ui, name: &mut String, system: &dyn System) {
+    const DEFAULT: &str = "The one that Windows uses";
+    ui.horizontal(|ui| {
+        let label = ui.label("Microphone");
+        let chosen = if name.is_empty() {
+            DEFAULT.to_owned()
+        } else {
+            name.clone()
+        };
+        ComboBox::from_id_salt("microphone")
+            .width(300.0)
+            .truncate()
+            .selected_text(chosen)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(name, String::new(), DEFAULT);
+                for microphone in system.microphones() {
+                    ui.selectable_value(name, microphone.clone(), microphone);
+                }
+            })
+            .response
+            .labelled_by(label.id);
+    });
+}
+
+/// Whether the microphone is always recorded, or only with a key.
+fn choose_when(ui: &mut Ui, choosing: &mut Option<KeysFor>, audio: &mut Audio) {
+    ui.add_space(4.0);
+    ui.radio_value(&mut audio.push_to_talk, false, "Record it all the time");
+    ui.radio_value(
+        &mut audio.push_to_talk,
+        true,
+        "Record it only while I hold my talk key",
+    );
+    if !audio.push_to_talk {
+        return;
+    }
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("My talk keys");
+        let removable = audio.talk_keys.len() > 1;
+        for (i, key) in audio.talk_keys.iter().enumerate() {
+            keys_button(ui, choosing, KeysFor::Talk(i), key);
+            if removable && ui.small_button("Remove").clicked() {
+                remove = Some(i);
+            }
+        }
+        let next = KeysFor::Talk(audio.talk_keys.len());
+        if *choosing == Some(next) {
+            keys_button(ui, choosing, next, "");
+        } else if ui.button("Add another key").clicked() {
+            *choosing = Some(next);
+        }
+    });
+    if let Some(i) = remove {
+        audio.talk_keys.remove(i);
+        *choosing = None;
+    }
+    note(
+        ui,
+        "Choose the same keys as in your game. They keep working there: Lookback only looks \
+         whether you hold them. Mouse buttons work too.",
+    );
+}
+
+/// A button to see whether the microphone hears anything.
+fn try_microphone(ui: &mut Ui, trying: &mut Option<f32>, audio: &Audio, system: &dyn System) {
+    ui.horizontal(|ui| {
+        let Some(shown) = trying else {
+            if ui.button("Try my microphone").clicked() {
+                *trying = Some(0.0);
+            }
+            return;
+        };
+        if ui.button("Stop").clicked() {
+            *trying = None;
+            system.stop_listening();
+            return;
+        }
+        match system.listen(&audio.microphone_name) {
+            Ok(loudness) => {
+                let loudness = loudness * audio.microphone_volume as f32 / 100.0;
+                // Up at once, and slowly down again, so that it can be read.
+                let time = ui.input(|input| input.stable_dt).min(0.1);
+                *shown = loudness.min(1.0).max(*shown - time);
+                theme::level_bar(ui, *shown);
+            }
+            Err(error) => {
+                ui.colored_label(RED, format!("This microphone does not work: {error}"));
+            }
+        }
+        ui.request_repaint_after(Duration::from_millis(33));
+    });
+    if trying.is_some() {
+        note(
+            ui,
+            "Say something. The bar moves when Lookback hears you. This is not recorded.",
+        );
     }
 }
 

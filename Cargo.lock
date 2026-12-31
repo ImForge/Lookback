@@ -2171,6 +2171,7 @@ dependencies = [
  "clap",
  "directories",
  "global-hotkey",
+ "lookback-audio",
  "lookback-capture",
  "lookback-config",
  "lookback-detect",

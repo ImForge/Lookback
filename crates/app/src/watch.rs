@@ -20,7 +20,7 @@ use crate::{
     library, notify,
     session::{
         Microphone, Waiting, find_screen, recover_sessions, save_clip, start, start_session,
-        stop_session,
+        stop_session, talk_keys,
     },
     tray::{Action, Tray},
     window,
@@ -123,7 +123,7 @@ impl Watcher {
             hotkeys: ask_for_hotkeys(&config)?,
             tray: Tray::new(&config.clip.lengths)?,
             recording: None,
-            microphone: Microphone::new(&config),
+            microphone: Microphone::new(),
             session_wanted: config.session.automatic,
             look_at: Instant::now(),
             failed: None,
@@ -226,7 +226,7 @@ impl Watcher {
             Purpose::Session if down => self.toggle_session(),
             Purpose::Save(_) | Purpose::Session => {}
             Purpose::Microphone => {
-                let changed = self.microphone.follow(down, &self.config);
+                let changed = self.microphone.follow(down);
                 self.set_microphone();
                 if let Some(on) = changed {
                     let title = format!("Microphone {}", if on { "on" } else { "off" });
@@ -592,7 +592,7 @@ impl Watcher {
         } else {
             self.use_config(new)?;
         }
-        self.microphone = Microphone::new(&self.config);
+        self.microphone = Microphone::new();
         self.set_microphone();
         self.show_recording();
         Ok(())
@@ -608,9 +608,11 @@ fn ask_for_hotkeys(config: &Config) -> anyhow::Result<Hotkeys> {
 }
 
 /// The sound that is recorded. Its volume can change at any time.
-fn sources(config: &Config) -> [bool; 3] {
+fn sources(config: &Config) -> (bool, Option<(&str, Vec<u16>)>, bool) {
     let audio = &config.audio;
-    [audio.pc_sound, audio.microphone, audio.voice_chat]
+    let microphone = (audio.microphone_name.as_str(), talk_keys(config));
+    let microphone = audio.microphone.then_some(microphone);
+    (audio.pc_sound, microphone, audio.voice_chat)
 }
 
 fn last_changes(files: &Files) -> [Option<SystemTime>; 2] {

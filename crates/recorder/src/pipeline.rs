@@ -35,7 +35,7 @@ const REPORT_EVERY: Duration = Duration::from_secs(10);
 /// Records until told to stop or until the window closes.
 pub fn run(
     target: &Target,
-    settings: Settings,
+    settings: &Settings,
     clock: Clock,
     shared: &Shared,
     ready: Sender<()>,

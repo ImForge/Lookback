@@ -54,7 +54,7 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Settings {
     /// The longest clip that can be saved. Longer needs more memory.
     pub length: Duration,
@@ -71,6 +71,11 @@ pub struct Settings {
     /// Record the microphone. Together with `pc_sound`, the first track has
     /// both, and each also gets a track of its own.
     pub microphone: bool,
+    /// Its name in Windows. Empty for the one that Windows uses.
+    pub microphone_name: String,
+    /// Windows' numbers of the keys to talk with. If there are any, the
+    /// microphone is silent while none of them is held.
+    pub talk_keys: Vec<u16>,
     /// Record voice chat apps as a track of their own, and everything except
     /// them as another one.
     pub voice_chat: bool,
@@ -156,6 +161,8 @@ struct Shared {
     stuck: AtomicBool,
     /// In percent.
     microphone_volume: AtomicU32,
+    microphone: String,
+    talk_keys: Vec<u16>,
 }
 
 struct Recording {
@@ -252,6 +259,8 @@ impl Recorder {
             only_black: AtomicBool::new(false),
             stuck: AtomicBool::new(false),
             microphone_volume: AtomicU32::new(100),
+            microphone: settings.microphone_name.clone(),
+            talk_keys: settings.talk_keys.clone(),
         });
 
         let clock = Clock::start();
@@ -259,8 +268,9 @@ impl Recorder {
         let video = thread::spawn({
             let shared = shared.clone();
             let target = target.clone();
+            let settings = settings.clone();
             move || {
-                pipeline::run(&target, settings, clock, &shared, ready)
+                pipeline::run(&target, &settings, clock, &shared, ready)
                     .inspect_err(|error| tracing::error!(%error, "recording stopped"))
             }
         });

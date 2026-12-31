@@ -148,8 +148,10 @@ fn leaves_out_the_time_that_the_window_is_minimized() {
         pc_sound: false,
         voice_chat: false,
         microphone: false,
+        microphone_name: String::new(),
+        talk_keys: Vec::new(),
     };
-    let recorder = Recorder::start(&Target::Window(window.clone()), settings).unwrap();
+    let recorder = Recorder::start(&Target::Window(window.clone()), settings.clone()).unwrap();
     let length = || recorder.clip(settings.length).unwrap().length();
     thread::sleep(Duration::from_secs(3));
     show(SW_MINIMIZE);
@@ -184,8 +186,10 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
         pc_sound: true,
         voice_chat: false,
         microphone: false,
+        microphone_name: String::new(),
+        talk_keys: Vec::new(),
     };
-    let mut recorder = Recorder::start(&Target::Window(window.clone()), settings).unwrap();
+    let mut recorder = Recorder::start(&Target::Window(window.clone()), settings.clone()).unwrap();
 
     // Players of windowed games resize the window, so do that halfway.
     thread::sleep(Duration::from_secs(2));

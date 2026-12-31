@@ -14,4 +14,4 @@ mod win;
 pub use mixer::Mixer;
 pub use timeline::{BLOCK_FRAMES, Block, CHANNELS, SAMPLE_RATE, Timeline};
 #[cfg(windows)]
-pub use win::{Capture, Source, system_time};
+pub use win::{Capture, Source, microphones, system_time};

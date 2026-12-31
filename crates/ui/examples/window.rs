@@ -97,6 +97,15 @@ impl System for Example {
             "Screen 2 (1280 x 1024)".into(),
         ]
     }
+    fn microphones(&self) -> Vec<String> {
+        ["Headset (USB)", "Microphone Array"]
+            .map(str::to_owned)
+            .into()
+    }
+    fn listen(&self, _: &str) -> Result<f32, String> {
+        Ok(0.3)
+    }
+    fn stop_listening(&self) {}
     fn open_programs(&self) -> Vec<Program> {
         [("My little game 0.3", "little.exe"), ("Notes", "notes.exe")]
             .map(|(title, exe)| Program {

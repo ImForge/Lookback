@@ -265,6 +265,40 @@ impl Library {
         Ok((clip, plan.warn))
     }
 
+    /// Writes what will replace `clip`, next to it. Pass the returned file to
+    /// [`finish_replacement`](Self::finish_replacement) once the old one is
+    /// gone. Until then nothing changes.
+    pub fn write_replacement<E>(
+        &self,
+        clip: &Clip,
+        write: impl FnOnce(&Path) -> std::result::Result<(), E>,
+    ) -> Result<PathBuf>
+    where
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let unfinished = clip.path.with_extension("mp4.part");
+        match write(&unfinished) {
+            Ok(()) => Ok(unfinished),
+            Err(error) => {
+                let _ = fs::remove_file(&unfinished);
+                Err(Error::Write(error.into()))
+            }
+        }
+    }
+
+    /// Gives a replacement the name and the details of the clip that it
+    /// replaces.
+    pub fn finish_replacement(&self, new: &Path, old: &Clip, length_seconds: f32) -> Result<()> {
+        if let Some(details) = &old.details {
+            let details = Details {
+                length_seconds,
+                ..details.clone()
+            };
+            write_details(&old.path, &details)?;
+        }
+        Ok(fs::rename(new, &old.path)?)
+    }
+
     /// Marks or unmarks the newest clip as a favorite, and returns it.
     pub fn set_newest_favorite(&self, favorite: bool) -> Result<Option<Clip>> {
         let newest = self

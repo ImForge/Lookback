@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use lookback_capture::{Screen, Target, list_screens};
-use lookback_config::Config;
+use lookback_config::{Config, talk_key};
 use lookback_recorder::{Recorder, Settings};
 use lookback_storage::{Clip, Details, LongClip};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -27,6 +27,8 @@ pub fn start(target: &Target, config: &Config) -> lookback_recorder::Result<Reco
             cursor: config.capture.cursor,
             pc_sound: config.audio.pc_sound,
             microphone: config.audio.microphone,
+            microphone_name: config.audio.microphone_name.clone(),
+            talk_keys: talk_keys(config),
             voice_chat: config.audio.voice_chat,
         },
     )
@@ -62,19 +64,12 @@ pub struct Microphone {
 }
 
 impl Microphone {
-    pub fn new(config: &Config) -> Self {
-        Self {
-            on: !only_while_held(config),
-        }
+    pub fn new() -> Self {
+        Self { on: true }
     }
 
-    /// Returns whether it is now on, if that changed in a way that the person
-    /// may want to hear about.
-    pub fn follow(&mut self, down: bool, config: &Config) -> Option<bool> {
-        if only_while_held(config) {
-            self.on = down;
-            return None;
-        }
+    /// Returns whether it is now on, if that changed.
+    pub fn follow(&mut self, down: bool) -> Option<bool> {
         if !down {
             return None;
         }
@@ -91,9 +86,11 @@ impl Microphone {
     }
 }
 
-/// Without keys to hold, the microphone would always be off.
-fn only_while_held(config: &Config) -> bool {
-    config.audio.push_to_talk && !config.audio.microphone_hotkey.is_empty()
+/// The keys that must be held, if the person chose that.
+pub fn talk_keys(config: &Config) -> Vec<u16> {
+    let audio = &config.audio;
+    let keys = audio.talk_keys.iter().filter(|_| audio.push_to_talk);
+    keys.filter_map(|key| talk_key(key)).collect()
 }
 
 /// Such as `Screen 1 (1920 x 1080)`, where `i` starts at zero.
@@ -274,21 +271,14 @@ mod tests {
     fn the_microphone_follows_its_keys() {
         let mut config = config();
         config.audio.microphone_volume = 150;
-        let mut microphone = Microphone::new(&config);
+        let mut microphone = Microphone::new();
         assert_eq!(microphone.volume(&config), 150);
-        assert_eq!(microphone.follow(true, &config), Some(false));
-        assert_eq!(microphone.follow(false, &config), None);
+        assert_eq!(microphone.follow(true), Some(false));
+        assert_eq!(microphone.follow(false), None);
         assert_eq!(microphone.volume(&config), 0);
 
+        assert!(talk_keys(&config).is_empty());
         config.audio.push_to_talk = true;
-        let microphone = Microphone::new(&config);
-        assert_eq!(microphone.volume(&config), 150, "there are no keys");
-        config.audio.microphone_hotkey = "F8".to_owned();
-        let mut microphone = Microphone::new(&config);
-        assert_eq!(microphone.volume(&config), 0);
-        microphone.follow(true, &config);
-        assert_eq!(microphone.volume(&config), 150);
-        microphone.follow(false, &config);
-        assert_eq!(microphone.volume(&config), 0);
+        assert_eq!(talk_keys(&config), [0x56]);
     }
 }

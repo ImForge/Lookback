@@ -23,6 +23,7 @@ tracing.workspace = true
 windows = { workspace = true, features = [
     "Win32_Media",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]

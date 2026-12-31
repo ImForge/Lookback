@@ -56,7 +56,8 @@ pub fn open_test_window(title: &'static str) {
                 ]))),
                 ..Default::default()
             };
-            assert_ne!(RegisterClassW(&class), 0);
+            static REGISTERED: Once = Once::new();
+            REGISTERED.call_once(|| assert_ne!(RegisterClassW(&class), 0));
             CreateWindowExW(
                 WS_EX_TOPMOST,
                 class.lpszClassName,

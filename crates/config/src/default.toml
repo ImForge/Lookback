@@ -71,13 +71,17 @@ pc_sound = true
 # Record the microphone. The first sound track then has the PC's sound and your
 # voice together, and both also get a track of their own.
 microphone = true
+# Its name in Windows' sound settings. Empty means the one that Windows uses.
+microphone_name = ""
 # How loud the microphone is in clips, in percent from 0 to 400.
 microphone_volume = 100
 # Keys that turn the microphone in clips off and on. Empty means none. This does
 # not change what your friends hear in voice chat.
 microphone_hotkey = ""
-# Only record the microphone while you hold those keys.
+# Only record the microphone while you hold one of the talk_keys. Use the keys
+# that you talk with in your games. They keep working there.
 push_to_talk = false
+talk_keys = ["V"]
 # Record voice chat, such as Discord, as a sound track of its own. Everything
 # except voice chat gets another one, so you can choose in an editor. The first
 # track still has both. Needs Windows 10 version 2004 or newer.

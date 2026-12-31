@@ -6,6 +6,7 @@
 //! talk through small files.
 
 use std::{
+    cell::RefCell,
     fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -14,6 +15,7 @@ use std::{
 };
 
 use anyhow::bail;
+use lookback_audio::{Capture, Source};
 use lookback_capture::list_screens;
 use lookback_config::Config;
 use lookback_detect::{Games, open_programs};
@@ -100,6 +102,7 @@ pub fn show(files: &Files) -> anyhow::Result<()> {
         config,
         Outside {
             files: files.clone(),
+            listening: RefCell::default(),
         },
     );
     lookback_ui::show(window, tray::window_picture()).map_err(anyhow::Error::msg)
@@ -112,6 +115,8 @@ pub fn write_status(files: &Files, game: Option<&str>) -> std::io::Result<()> {
 
 struct Outside {
     files: Files,
+    /// A microphone that the person tries, and its name.
+    listening: RefCell<Option<(String, Capture)>>,
 }
 
 fn text<T>(result: anyhow::Result<T>) -> Result<T, String> {
@@ -189,6 +194,34 @@ impl System for Outside {
         let screens = list_screens().unwrap_or_default();
         let names = screens.iter().enumerate();
         names.map(|(i, screen)| screen_name(i, screen)).collect()
+    }
+
+    fn microphones(&self) -> Vec<String> {
+        lookback_audio::microphones().unwrap_or_default()
+    }
+
+    fn listen(&self, microphone: &str) -> Result<f32, String> {
+        let mut listening = self.listening.borrow_mut();
+        let capture = match listening.take() {
+            Some((name, capture)) if name == microphone && !capture.is_outdated() => capture,
+            _ => Capture::start(Source::Microphone(microphone.to_owned()))
+                .map_err(|error| error.message())?,
+        };
+        let (_, capture) = listening.insert((microphone.to_owned(), capture));
+        let mut loudest = 0;
+        let read = capture.read(|_, samples| {
+            let peak = samples.iter().map(|sample| sample.unsigned_abs()).max();
+            loudest = loudest.max(peak.unwrap_or_default());
+        });
+        if let Err(error) = read {
+            *listening = None;
+            return Err(error.message());
+        }
+        Ok(f32::from(loudest) / f32::from(i16::MAX))
+    }
+
+    fn stop_listening(&self) {
+        *self.listening.borrow_mut() = None;
     }
 
     fn open_programs(&self) -> Vec<Program> {

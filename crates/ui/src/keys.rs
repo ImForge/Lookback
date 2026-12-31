@@ -1,6 +1,7 @@
 //! Turns pressed keys into the text that the settings file uses.
 
-use eframe::egui::{Event, InputState, Key, Modifiers};
+use eframe::egui::{Event, InputState, Key, Modifiers, PointerButton};
+use lookback_config::talk_key;
 
 pub enum Pressed {
     Hotkey(String),
@@ -23,6 +24,43 @@ pub fn pressed(input: &InputState) -> Option<Pressed> {
         } => hotkey(*key, *modifiers).map(Pressed::Hotkey),
         _ => None,
     })
+}
+
+/// The name of a key or mouse button that was pressed since the last frame, for
+/// talking. These are only watched, so any key will do.
+pub fn pressed_to_talk(input: &InputState) -> Option<Pressed> {
+    let modifiers = input.modifiers;
+    let held = [
+        (modifiers.ctrl, "Ctrl"),
+        (modifiers.shift, "Shift"),
+        (modifiers.alt, "Alt"),
+    ];
+    let modifier = held.into_iter().find(|(held, _)| *held);
+    let key = input.events.iter().find_map(|event| match event {
+        Event::Key {
+            key: Key::Escape,
+            pressed: true,
+            ..
+        } => Some(Pressed::Cancel),
+        Event::Key {
+            key, pressed: true, ..
+        } => Some(key.name().to_owned())
+            .filter(|name| talk_key(name).is_some())
+            .map(Pressed::Hotkey),
+        Event::PointerButton {
+            button,
+            pressed: true,
+            ..
+        } => match button {
+            PointerButton::Middle => Some("Middle mouse button"),
+            PointerButton::Extra1 => Some("Mouse button 4"),
+            PointerButton::Extra2 => Some("Mouse button 5"),
+            _ => None,
+        }
+        .map(|name| Pressed::Hotkey(name.to_owned())),
+        _ => None,
+    });
+    key.or_else(|| modifier.map(|(_, name)| Pressed::Hotkey(name.to_owned())))
 }
 
 /// A hotkey is taken away from every other program. So keys that people type
@@ -78,6 +116,17 @@ mod tests {
             }
         }
         assert!(count >= 26 + 10 + 24 + 11, "only {count} keys");
+    }
+
+    #[test]
+    fn most_keys_can_be_talked_with() {
+        let unknown: Vec<_> = Key::ALL
+            .iter()
+            .map(|key| key.name())
+            .filter(|name| talk_key(name).is_none())
+            .collect();
+        println!("unknown: {unknown:?}");
+        assert!(Key::ALL.len() - unknown.len() >= 26 + 10 + 24 + 20);
     }
 
     #[test]

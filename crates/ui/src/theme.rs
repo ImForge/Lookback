@@ -133,6 +133,19 @@ pub fn space_bar(ui: &mut Ui, config: &Config, used_bytes: u64) {
     ui.painter().rect_filled(full, 3.0, colour);
 }
 
+/// How loud something is, from 0 to 1.
+pub fn level_bar(ui: &mut Ui, level: f32) {
+    let width = ui.available_width().min(300.0);
+    let (area, _) = ui.allocate_exact_size(vec2(width, 10.0), Sense::hover());
+    ui.painter().rect_filled(area, 5.0, LINE);
+    // People hear in steps of ten times as loud, so -60 dB is the left end.
+    let part = (1.0 + 20.0 * level.max(1e-6).log10() / 60.0).clamp(0.0, 1.0);
+    let colour = if level >= 0.99 { RED } else { GREEN };
+    let width = (area.width() * part).max(area.height());
+    let full = Rect::from_min_max(area.min, pos2(area.left() + width, area.bottom()));
+    ui.painter().rect_filled(full, 5.0, colour);
+}
+
 /// Such as `1.2 GB of 5.0 GB used`.
 pub fn space_text(config: &Config, used_bytes: u64) -> String {
     let max = (config.storage.max_storage_gb * 1e9) as u64;

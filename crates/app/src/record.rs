@@ -96,7 +96,7 @@ pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
     }
 
     let mut waiting = Waiting::default();
-    let mut microphone = Microphone::new(&config);
+    let mut microphone = Microphone::new();
     let mut running = true;
     while running {
         recorder.set_microphone_volume(microphone.volume(&config));
@@ -108,7 +108,7 @@ pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
                 // Only the program next to the clock does sessions.
                 Purpose::Save(_) | Purpose::Session => {}
                 Purpose::Microphone => {
-                    if let Some(on) = microphone.follow(down, &config) {
+                    if let Some(on) = microphone.follow(down) {
                         println!("The microphone is {}.", if on { "on" } else { "off" });
                     }
                 }

@@ -5,7 +5,7 @@
 //! keyframe, of which there is one each second. The end can be anywhere.
 
 use std::{
-    fs::File,
+    fs::{self, File},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
@@ -41,7 +41,13 @@ pub struct Cut {
     end: f64,
     frames: Frames,
     /// Tells how saving went, once it is done.
-    saving: Option<Receiver<Result<(), String>>>,
+    saving: Option<Receiver<Result<Saved, String>>>,
+}
+
+enum Saved {
+    NewClip,
+    /// A file that has to replace the clip, and its length in seconds.
+    Replacement(PathBuf, f32),
 }
 
 impl Cut {
@@ -78,7 +84,9 @@ impl Cut {
     ) -> Option<Result<(), String>> {
         if let Some(saving) = &self.saving {
             match saving.try_recv() {
-                Ok(result) => return Some(result),
+                Ok(result) => {
+                    return Some(result.and_then(|saved| self.finish(saved, system, config)));
+                }
                 Err(TryRecvError::Disconnected) => {
                     return Some(Err("The clip could not be cut.".to_owned()));
                 }
@@ -103,14 +111,16 @@ impl Cut {
             ui.add_enabled_ui(self.saving.is_none(), |ui| {
                 self.choose(ui);
                 ui.horizontal(|ui| {
-                    let text = if self.saving.is_some() {
-                        "Saving"
-                    } else {
-                        "Save as a new clip"
-                    };
-                    if ui.add(theme::main_button(text)).clicked() {
+                    if self.saving.is_some() {
+                        ui.spinner();
+                        ui.label("Saving");
+                        return;
+                    }
+                    let new = ui.add(theme::main_button("Save as a new clip")).clicked();
+                    let replace = ui.button("Replace the original").clicked();
+                    if new || replace {
                         match system.library(config) {
-                            Ok(library) => self.save(library),
+                            Ok(library) => self.save(library, replace),
                             Err(error) => result = Some(Err(error)),
                         }
                     }
@@ -178,40 +188,59 @@ impl Cut {
 
         let left = self.end - self.starts[self.start].as_secs_f64();
         ui.label(
-            RichText::new(format!("The new clip will be {} long", time(left)))
+            RichText::new(format!("The cut clip will be {} long", time(left)))
                 .color(Color32::WHITE),
         );
         theme::note(
             ui,
-            "The clip you have now stays as it is. No quality is lost, but a clip can only start \
-             at certain points, about one each second.",
+            "If you replace the original, it goes to the Recycle Bin. No quality is lost, but a \
+             clip can only start at certain points, about one each second.",
         );
     }
 
-    /// Writes the new clip in the background.
-    fn save(&mut self, library: Library) {
+    /// Swaps the clips, if the person wants that. The old one goes first, so a
+    /// failure leaves it as it is.
+    fn finish(&self, saved: Saved, system: &dyn System, config: &Config) -> Result<(), String> {
+        let Saved::Replacement(new, length) = saved else {
+            return Ok(());
+        };
+        if let Err(error) = system.move_to_recycle_bin(&self.clip.files()) {
+            let _ = fs::remove_file(new);
+            return Err(format!(
+                "The clip was not replaced, maybe because it is open in a player. {error}"
+            ));
+        }
+        system
+            .library(config)?
+            .finish_replacement(&new, &self.clip, length)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Writes the cut clip in the background.
+    fn save(&mut self, library: Library, replace: bool) {
         let (done, saving) = channel();
         let clip = self.clip.clone();
         let start = self.starts[self.start];
         let end = Duration::from_secs_f64(self.end);
         thread::spawn(move || {
-            let _ = done.send(save(&library, &clip, start, end));
+            let _ = done.send(save(&library, &clip, start, end, replace));
         });
         self.saving = Some(saving);
     }
 }
 
-fn save(library: &Library, clip: &Clip, start: Duration, end: Duration) -> Result<(), String> {
+fn save(
+    library: &Library,
+    clip: &Clip,
+    start: Duration,
+    end: Duration,
+    replace: bool,
+) -> Result<Saved, String> {
     let movie = File::open(&clip.path)
         .map_err(lookback_mux::Error::from)
         .and_then(|file| Movie::read(file, start, end))
         .map_err(|error| error.to_string())?;
 
-    let mut details = clip.details.clone().ok_or("Lookback did not make this")?;
-    details.length_seconds = movie.length().as_secs_f32();
-    details.favorite = false;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    details.saved_at = now.map_or(details.saved_at, |now| now.as_millis() as u64);
     let write = |path: &Path| {
         let mut file = BufWriter::new(File::create(path)?);
         write_mp4(&mut file, movie.as_video(), &movie.as_audio())?;
@@ -219,9 +248,21 @@ fn save(library: &Library, clip: &Clip, start: Duration, end: Duration) -> Resul
         file.get_ref().sync_all()?;
         Ok::<(), lookback_mux::Error>(())
     };
+    let length = movie.length().as_secs_f32();
+    if replace {
+        return library
+            .write_replacement(clip, write)
+            .map(|file| Saved::Replacement(file, length))
+            .map_err(|error| error.to_string());
+    }
+    let mut details = clip.details.clone().ok_or("Lookback did not make this")?;
+    details.length_seconds = length;
+    details.favorite = false;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    details.saved_at = now.map_or(details.saved_at, |now| now.as_millis() as u64);
     library
         .save(&format!("{} cut", name(clip)), details, clip.bytes, write)
-        .map(|_| ())
+        .map(|_| Saved::NewClip)
         .map_err(|error| error.to_string())
 }
 

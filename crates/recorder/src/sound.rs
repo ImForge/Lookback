@@ -9,6 +9,8 @@ use lookback_buffer::Packet;
 use lookback_detect::voice_chat;
 use lookback_encode::AacEncoder;
 
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+
 use crate::{Result, Shared, clock::Clock};
 
 /// How often to collect sound. Windows keeps 200 ms for us, so this leaves
@@ -20,6 +22,9 @@ const LATEST_ARRIVAL: Duration = Duration::from_millis(300);
 
 /// How often to look for a new or changed device.
 const CHECK_DEVICE_EVERY: Duration = Duration::from_secs(2);
+
+/// People let go of the key a little before their last word is over.
+const LAST_WORD: Duration = Duration::from_millis(300);
 
 /// What ends up on one sound track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,11 +50,11 @@ impl Track {
 
     /// Where to find this sound right now. `None` if there is nothing to
     /// record, which happens when no voice chat app is open.
-    fn source(self) -> Option<Source> {
+    fn source(self, microphone: &str) -> Option<Source> {
         match self {
             Self::Everything => None,
             Self::PcSound => Some(Source::PcSound),
-            Self::Microphone => Some(Source::Microphone),
+            Self::Microphone => Some(Source::Microphone(microphone.to_owned())),
             Self::VoiceChat => voice_chat().map(Source::Program),
             // Without such an app, leave out Lookback's own short sounds.
             Self::Rest => Some(Source::AllExcept(
@@ -79,10 +84,12 @@ pub fn run(
     let mut encoder = AacEncoder::new()?;
     let mut timeline = Timeline::default();
     let mut packets = Vec::new();
-    let mut device = Device::new(track);
+    let mut device = Device::new(track, &shared.microphone);
+    let mut talk = Talk::new(&shared.talk_keys);
 
     while !shared.stop.load(Ordering::Relaxed) {
         let volume = match track {
+            Track::Microphone if !talk.is_on(is_held) => 0,
             Track::Microphone => shared.microphone_volume.load(Ordering::Relaxed),
             _ => 100,
         };
@@ -134,9 +141,45 @@ fn store(packets: &mut Vec<Packet>, place: usize, shared: &Shared) {
     }
 }
 
+/// Follows the keys that the person talks with in the game.
+///
+/// It only looks whether they are held. The game gets them as always.
+struct Talk<'a> {
+    keys: &'a [u16],
+    held_at: Option<Instant>,
+}
+
+impl<'a> Talk<'a> {
+    fn new(keys: &'a [u16]) -> Self {
+        Self {
+            keys,
+            held_at: None,
+        }
+    }
+
+    fn is_on(&mut self, is_held: impl Fn(u16) -> bool) -> bool {
+        if self.keys.is_empty() {
+            return true;
+        }
+        if self.keys.iter().any(|&key| is_held(key)) {
+            self.held_at = Some(Instant::now());
+        }
+        self.held_at.is_some_and(|at| at.elapsed() < LAST_WORD)
+    }
+}
+
+fn is_held(key: u16) -> bool {
+    // SAFETY: this accepts any number.
+    let state = unsafe { GetAsyncKeyState(key.into()) };
+    // The highest bit says that it is down right now.
+    state < 0
+}
+
 /// The device or program to record, reopened whenever that is needed.
-struct Device {
+struct Device<'a> {
     track: Track,
+    /// The name of the microphone to use.
+    microphone: &'a str,
     /// Where `capture` gets its sound.
     source: Option<Source>,
     capture: Option<Capture>,
@@ -145,11 +188,12 @@ struct Device {
     reported: bool,
 }
 
-impl Device {
-    fn new(track: Track) -> Self {
+impl<'a> Device<'a> {
+    fn new(track: Track, microphone: &'a str) -> Self {
         let mut device = Self {
             track,
-            source: track.source(),
+            microphone,
+            source: track.source(microphone),
             capture: None,
             checked: Instant::now(),
             reported: false,
@@ -159,7 +203,7 @@ impl Device {
     }
 
     fn open(&mut self) {
-        let Some(source) = self.source else {
+        let Some(source) = self.source.clone() else {
             return;
         };
         match Capture::start(source) {
@@ -179,7 +223,7 @@ impl Device {
     fn read(&mut self, clock: Clock, volume: u32, timeline: &mut Timeline) {
         if self.checked.elapsed() >= CHECK_DEVICE_EVERY {
             self.checked = Instant::now();
-            let source = self.track.source();
+            let source = self.track.source(self.microphone);
             let moved = source != self.source;
             if moved || self.capture.as_ref().is_none_or(Capture::is_outdated) {
                 self.source = source;
@@ -220,6 +264,18 @@ fn with_volume(samples: &[i16], percent: u32) -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hears_only_while_a_talk_key_is_held() {
+        assert!(Talk::new(&[]).is_on(|_| false), "there are no keys");
+        let mut talk = Talk::new(&[0x56, 0x05]);
+        assert!(!talk.is_on(|_| false));
+        assert!(!talk.is_on(|key| key == 0x57));
+        assert!(talk.is_on(|key| key == 0x05));
+        assert!(talk.is_on(|_| false), "the last word is kept");
+        thread::sleep(LAST_WORD);
+        assert!(!talk.is_on(|_| false));
+    }
 
     #[test]
     fn volume_never_wraps_around() {

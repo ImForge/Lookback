@@ -100,16 +100,10 @@ impl Window {
             .frame(side)
             .show(ui, |ui| self.side(ui));
 
-        if self.page != Page::Clips && self.settings.needs_attention() {
-            let bar = Frame::new()
-                .fill(theme::SIDE)
-                .inner_margin(Margin::symmetric(24, 12));
-            Panel::bottom("save").frame(bar).show(ui, |ui| {
-                if self.settings.save_bar(ui, self.system.as_ref()) {
-                    self.look();
-                }
-            });
+        if self.settings.save(ui, self.system.as_ref()) {
+            self.look();
         }
+        self.settings.show_saved(ui);
 
         let page = Frame::new().fill(theme::BACKGROUND).inner_margin(Margin {
             left: 24,
@@ -168,7 +162,7 @@ impl Window {
                 icons::draw(ui.painter(), page, place, colour);
                 if button.clicked() {
                     self.page = page;
-                    self.settings.stop_choosing_keys();
+                    self.settings.leave_page(self.system.as_ref());
                 }
             }
         });
@@ -191,7 +185,7 @@ impl Window {
                     let link = ui.add(Button::new(text).frame(false));
                     if link.on_hover_text("Change this").clicked() {
                         self.page = Page::Sound;
-                        self.settings.stop_choosing_keys();
+                        self.settings.leave_page(self.system.as_ref());
                     }
                 }
                 Status::NotRunning => {}
@@ -239,6 +233,10 @@ impl App for Window {
             self.looked = None;
         }
         self.show(ui);
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.settings.finish(self.system.as_ref());
     }
 }
 
@@ -340,6 +338,15 @@ pub(crate) mod tests {
                 "Screen 2 (1280 x 1024)".into(),
             ]
         }
+        fn microphones(&self) -> Vec<String> {
+            ["Headset (USB)", "Microphone Array"]
+                .map(str::to_owned)
+                .into()
+        }
+        fn listen(&self, _: &str) -> Result<f32, String> {
+            Ok(0.3)
+        }
+        fn stop_listening(&self) {}
         fn open_programs(&self) -> Vec<Program> {
             [("My little game 0.3", "little.exe"), ("Notes", "notes.exe")]
                 .map(|(title, exe)| Program {
@@ -435,7 +442,7 @@ pub(crate) mod tests {
         fake.saved.borrow_mut().push(elsewhere);
         window.state_mut().looked = None;
         window.run_steps(4);
-        click(&mut window, "Save changes");
+        window.run_steps(6);
         let saved = fake.saved.borrow().last().cloned().unwrap();
         assert_eq!(saved.capture.fps, 30, "the change from elsewhere stays");
         assert!(!saved.notifications.sound);
@@ -521,12 +528,12 @@ pub(crate) mod tests {
         let before = fs::read(&boss).unwrap();
         click(&mut window, "More for boss");
         click(&mut window, "Cut");
-        window.get_by_label("The new clip will be 0:04.0 long");
+        window.get_by_label("The cut clip will be 0:04.0 long");
         window.get_by_role_and_label(Role::Slider, "Start").focus();
         window.run_steps(2);
         window.key_press(Key::ArrowRight);
         window.run_steps(4);
-        window.get_by_label("The new clip will be 0:03.0 long");
+        window.get_by_label("The cut clip will be 0:03.0 long");
         click(&mut window, "Save as a new clip");
         let new = boss.with_file_name("boss cut.mp4");
         for _ in 0..100 {
@@ -543,6 +550,46 @@ pub(crate) mod tests {
         assert_eq!(movie.video.len(), 30);
         assert_eq!(movie.video[0].data[5], 10);
         assert!(fs::read(boss).unwrap() == before, "the first clip stays");
+    }
+
+    #[test]
+    fn a_cut_can_replace_the_clip() {
+        let (mut window, fake) = window(false);
+        let boss = fake.folder.path().join("Hades").join("boss.mp4");
+        write_video(&boss).unwrap();
+        let before = fake.library(&Config::load(&boss.with_file_name("c.toml")).unwrap());
+        let before = before.unwrap().clips().unwrap()[0].clone();
+        click(&mut window, "More for boss");
+        click(&mut window, "Cut");
+        window.get_by_role_and_label(Role::Slider, "Start").focus();
+        window.run_steps(2);
+        window.key_press(Key::ArrowRight);
+        window.run_steps(4);
+        click(&mut window, "Replace the original");
+        for _ in 0..100 {
+            window.run_steps(1);
+            if window.query_by_label("Cancel").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            *fake.asked.borrow(),
+            ["recycle boss.mp4", "recycle boss.json"]
+        );
+        let movie = Movie::read(
+            fs::File::open(&boss).unwrap(),
+            Duration::ZERO,
+            Duration::MAX,
+        )
+        .unwrap();
+        assert_eq!(movie.video.len(), 30);
+        let after = fake.library(&Config::load(&boss.with_file_name("c.toml")).unwrap());
+        let after = after.unwrap().clips().unwrap()[0].clone();
+        assert_eq!(after.path, before.path);
+        let (after, before) = (after.details.unwrap(), before.details.unwrap());
+        assert_eq!(after.length_seconds, 3.0);
+        assert_eq!(after.saved_at, before.saved_at, "it keeps its place");
     }
 
     #[test]
@@ -605,25 +652,23 @@ pub(crate) mod tests {
         let (mut window, fake) = window(false);
         click(&mut window, "Games and screens");
         click(&mut window, "All of Screen 2 (1280 x 1024), all the time");
-        click(&mut window, "Save changes");
-        assert_eq!(fake.saved.borrow()[0].capture.screen, 2);
+        window.run_steps(6);
+        assert_eq!(fake.saved.borrow().last().unwrap().capture.screen, 2);
     }
 
     #[test]
     fn a_new_length_and_new_keys_are_saved() {
         let (mut window, fake) = window(false);
         click(&mut window, "Shortcuts");
-        assert!(window.query_by_label("Save changes").is_none());
         click(&mut window, "Add another length");
         click(&mut window, "Ctrl+Shift+F10");
         window.key_press_modifiers(Modifiers::ALT, Key::F9);
         window.run_steps(4);
-        // Changes on several pages are saved together.
         click(&mut window, "General");
         click(&mut window, "Start Lookback when I sign in to Windows");
-        click(&mut window, "Save changes");
+        window.run_steps(6);
 
-        let config = fake.saved.borrow()[0].clone();
+        let config = fake.saved.borrow().last().unwrap().clone();
         assert!(!config.general.start_with_windows);
         let lengths: Vec<_> = config
             .clip
@@ -645,8 +690,8 @@ pub(crate) mod tests {
         click(&mut window, "Ctrl+Shift+F10");
         window.key_press(Key::F9);
         window.run_steps(4);
-        click(&mut window, "Save changes");
-        let config = fake.saved.borrow()[0].clone();
+        window.run_steps(6);
+        let config = fake.saved.borrow().last().unwrap().clone();
         assert_eq!(config.capture.max_height, 1080);
         let celeste = config.for_game("Celeste");
         assert_eq!(celeste.capture.max_height, 1440);
@@ -662,15 +707,33 @@ pub(crate) mod tests {
         buttons[1].click();
         window.run_steps(4);
         window.key_press_modifiers(Modifiers::CTRL, Key::M);
-        window.run_steps(4);
-        click(&mut window, "Only record it while I hold the keys");
-        click(&mut window, "Save changes");
-        let audio = fake.saved.borrow()[0].audio.clone();
-        assert_eq!(audio.microphone_hotkey, "Ctrl+M");
-        assert!(audio.push_to_talk);
+        window.run_steps(6);
+        let hotkey = || {
+            fake.saved
+                .borrow()
+                .last()
+                .unwrap()
+                .audio
+                .microphone_hotkey
+                .clone()
+        };
+        assert_eq!(hotkey(), "Ctrl+M");
         click(&mut window, "No keys");
-        click(&mut window, "Save changes");
-        assert_eq!(fake.saved.borrow()[1].audio.microphone_hotkey, "");
+        window.run_steps(6);
+        assert_eq!(hotkey(), "");
+    }
+
+    #[test]
+    fn talk_keys_can_be_chosen() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Sound");
+        click(&mut window, "Record it only while I hold my talk key");
+        click(&mut window, "Add another key");
+        window.key_press(Key::U);
+        window.run_steps(6);
+        let audio = fake.saved.borrow().last().unwrap().audio.clone();
+        assert!(audio.push_to_talk);
+        assert_eq!(audio.talk_keys, ["V", "U"]);
     }
 
     #[test]
@@ -681,9 +744,10 @@ pub(crate) mod tests {
         click(&mut window, "Ctrl+Shift+F11");
         window.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::F10);
         window.run_steps(4);
-        window.get_by_label("Ctrl+Shift+F10 is used twice");
-        click(&mut window, "Save changes");
-        assert!(fake.saved.borrow().is_empty());
+        window.get_by_label("Not saved: Ctrl+Shift+F10 is used twice");
+        window.run_steps(6);
+        let saved = fake.saved.borrow().last().unwrap().clone();
+        assert_ne!(saved.clip.lengths[0].hotkey, saved.clip.lengths[1].hotkey);
     }
 
     #[test]
@@ -691,8 +755,8 @@ pub(crate) mod tests {
         let (mut window, fake) = window(false);
         click(&mut window, "Video and memory");
         click(&mut window, "Small files");
-        click(&mut window, "Save changes");
-        let capture = fake.saved.borrow()[0].capture.clone();
+        window.run_steps(6);
+        let capture = fake.saved.borrow().last().unwrap().capture.clone();
         assert_eq!(
             (capture.max_height, capture.fps, capture.bitrate_mbps),
             (720, 30, 8)
@@ -704,7 +768,7 @@ pub(crate) mod tests {
         let (mut window, _) = window(false);
         click(&mut window, "Your microphone is recorded");
         click(&mut window, "Record my microphone");
-        click(&mut window, "Save changes");
+        window.run_steps(6);
         window.get_by_label("Your microphone is off");
     }
 
@@ -713,8 +777,8 @@ pub(crate) mod tests {
         let (mut window, _) = window(true);
         click(&mut window, "Sound");
         click(&mut window, "Record my microphone");
-        click(&mut window, "Save changes");
-        window.get_by_label("the disk is gone");
+        window.run_steps(6);
+        window.get_by_label("Not saved: the disk is gone");
         click(&mut window, "Undo");
         assert!(window.query_by_label("Undo").is_none());
     }

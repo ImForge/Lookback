@@ -64,6 +64,13 @@ pub trait System {
     fn shrinker(&self) -> Shrink;
     /// The names of the connected screens, the main one first.
     fn screens(&self) -> Vec<String>;
+    /// The names of the connected microphones.
+    fn microphones(&self) -> Vec<String>;
+    /// Opens the microphone with this name, if it is not open yet, and tells
+    /// how loud it was since the last call, from 0 to 1. Nothing is kept.
+    fn listen(&self, microphone: &str) -> Result<f32, String>;
+    /// Closes it again.
+    fn stop_listening(&self);
     /// Open programs that are not in the list of games.
     fn open_programs(&self) -> Vec<Program>;
     /// The names of all games that Lookback knows.

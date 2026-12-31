@@ -4,6 +4,8 @@
 //! runs. `default.toml` holds that text, and is also where the defaults come
 //! from, so the two can never disagree.
 
+mod keys;
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -14,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
 const DEFAULT: &str = include_str!("default.toml");
+
+pub use keys::talk_key;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -101,10 +105,14 @@ pub struct Session {
 pub struct Audio {
     pub pc_sound: bool,
     pub microphone: bool,
+    /// Empty for the one that Windows uses.
+    pub microphone_name: String,
     pub microphone_volume: u32,
     /// Empty if there is none.
     pub microphone_hotkey: String,
     pub push_to_talk: bool,
+    /// Names that [`talk_key`] knows.
+    pub talk_keys: Vec<String>,
     pub voice_chat: bool,
 }
 
@@ -333,6 +341,14 @@ impl Config {
             (
                 self.audio.microphone_volume <= 400,
                 "microphone_volume must be from 0 to 400",
+            ),
+            (
+                !self.audio.push_to_talk || !self.audio.talk_keys.is_empty(),
+                "talk_keys must have at least one key",
+            ),
+            (
+                self.audio.talk_keys.iter().all(|k| talk_key(k).is_some()),
+                "talk_keys has a key that Lookback does not know",
             ),
         ] {
             if !valid {
