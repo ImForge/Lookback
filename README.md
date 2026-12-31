@@ -4,7 +4,7 @@ A lightweight, open source game clipper for Windows 10 and 11, written in Rust.
 
 Lookback will keep the last few seconds of your game in memory and save them as an MP4 when you press a hotkey. There is no account, no cloud and no upload.
 
-**Status:** early development. It can record a window into memory and save the last seconds with a hotkey. There is no sound, game detection or tray icon yet.
+**Status:** early development. It can record a window into memory and save the last seconds with a hotkey. There is no game detection or tray icon yet.
 
 ## Try it
 
@@ -21,6 +21,8 @@ cargo run -p lookback -- snapshot "notepad" -o notepad.png
 cargo run --release -p lookback -- record "notepad"
 ```
 
+Clips have the PC's sound. Add `--mic` to record your microphone too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
+
 Clips go to `Videos\Lookback`. Run `cargo run -p lookback -- record --help` to change the length, quality, hotkey or folder.
 
 A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture.
@@ -34,9 +36,10 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | Folder | What it does |
 | --- | --- |
 | `crates/capture` | Finds windows and grabs their frames from the graphics card |
-| `crates/encode` | Compresses frames to H.264 with the graphics card, or in software without one |
-| `crates/buffer` | Keeps the last seconds of compressed video in memory |
-| `crates/mux` | Writes compressed video into an MP4 file |
+| `crates/audio` | Records PC sound and the microphone as one steady stream |
+| `crates/encode` | Compresses frames to H.264 with the graphics card, or in software without one, and sound to AAC |
+| `crates/buffer` | Keeps the last seconds of compressed video and sound in memory |
+| `crates/mux` | Writes compressed video and sound into an MP4 file |
 | `crates/recorder` | Joins the parts above and saves clips |
 | `crates/app` | The `lookback` program |
 

@@ -79,7 +79,7 @@ impl<'a> Track<'a> {
             timescale: SAMPLE_RATE,
             samples: to_samples(audio.packets, SAMPLE_RATE, last, Cow::Borrowed),
             chunks: Vec::new(),
-            skip: to_ticks(early, SAMPLE_RATE) as u32 + audio.encoder_delay,
+            skip: to_ticks(early, SAMPLE_RATE) as u32,
         }
     }
 

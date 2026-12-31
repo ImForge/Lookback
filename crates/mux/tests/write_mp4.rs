@@ -90,7 +90,6 @@ fn sound_is_lined_up_and_mixed_in() {
     let audio = Audio {
         packets: &sound,
         name: "PC sound",
-        encoder_delay: 1000,
     };
     let mut file = Vec::new();
     write_mp4(&mut file, video, &[audio]).unwrap();
@@ -100,9 +99,9 @@ fn sound_is_lined_up_and_mixed_in() {
     let first = u32::from_be_bytes(tracks[..4].try_into().unwrap()) as usize;
     let track = find(&tracks[first..], &["trak"]);
 
-    // Skips 10 ms (480 frames) and the encoder's delay, then plays 2 s.
+    // Skips 10 ms (480 frames), then plays 2 s.
     let edit = numbers(find(track, &["edts", "elst"]));
-    assert_eq!(edit, [0, 1, 2000, 480 + 1000, 0x1_0000]);
+    assert_eq!(edit, [0, 1, 2000, 480, 0x1_0000]);
 
     let table = find(track, &["mdia", "minf", "stbl"]);
     assert_eq!(numbers(find(table, &["stts"])), [0, 1, 100, 1024]);

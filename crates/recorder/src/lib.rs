@@ -27,7 +27,6 @@ use clock::Clock;
 use lookback_audio::Source;
 use lookback_buffer::RingBuffer;
 use lookback_capture::WindowInfo;
-use lookback_encode::AacEncoder;
 use lookback_mux::{Audio, Video};
 
 #[derive(Debug, thiserror::Error)]
@@ -210,11 +209,7 @@ impl Recorder {
         };
         let sound: Vec<Audio> = sound
             .iter()
-            .map(|(name, packets)| Audio {
-                packets,
-                name,
-                encoder_delay: AacEncoder::DELAY,
-            })
+            .map(|(name, packets)| Audio { packets, name })
             .collect();
         let (Some(first), Some(last)) = (packets.first(), packets.last()) else {
             return Err(lookback_mux::Error::Empty.into());

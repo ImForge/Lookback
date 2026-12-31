@@ -62,9 +62,6 @@ pub struct Audio<'a> {
     pub packets: &'a [Packet],
     /// Shown by players that let you pick a track.
     pub name: &'a str,
-    /// AAC encoders put some extra sound in front to warm up. This is how
-    /// many frames of it a player must skip.
-    pub encoder_delay: u32,
 }
 
 /// Writes a clip that starts with the first video packet. Sound from before

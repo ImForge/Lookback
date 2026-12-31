@@ -29,9 +29,6 @@ pub struct AacEncoder {
 }
 
 impl AacEncoder {
-    /// The encoder puts this many frames of extra sound in front.
-    pub const DELAY: u32 = 1024;
-
     pub fn new() -> Result<Self> {
         let runtime = Runtime::start()?;
         let output = MFT_REGISTER_TYPE_INFO {
@@ -100,8 +97,9 @@ impl AacEncoder {
 
         let first = packets.len();
         self.transform.push(&sample, packets)?;
-        // One packet comes out for each block that went in. Use our own times,
-        // because the encoder's own count goes wrong after a pause.
+        // The first packet out holds the first block, and so on. The recorder's
+        // sound_sync test checks that. Use our own times, because the encoder's
+        // own count goes wrong after a pause.
         for packet in &mut packets[first..] {
             packet.time = self.times.pop_front().ok_or(Error::Stuck)?;
             packet.keyframe = true;

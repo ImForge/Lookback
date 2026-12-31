@@ -111,7 +111,6 @@ fn sound_is_heard_at_the_right_moment() {
         &[Audio {
             packets: &sound[first..],
             name: "PC sound",
-            encoder_delay: AacEncoder::DELAY,
         }],
     )
     .unwrap();
