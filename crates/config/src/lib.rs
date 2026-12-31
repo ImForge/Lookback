@@ -9,33 +9,38 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use directories::{ProjectDirs, UserDirs};
-use serde::Deserialize;
+use directories::UserDirs;
+use serde::{Deserialize, Serialize};
+use toml_edit::DocumentMut;
 
 const DEFAULT: &str = include_str!("default.toml");
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Windows did not say where settings are kept")]
-    NoHome,
-
     #[error("could not read or create {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
+
+    #[error("could not write {path}: {source}")]
+    Save { path: PathBuf, source: io::Error },
+
+    #[error("{0}")]
+    NotAllowed(String),
 
     #[error("there is a mistake in {path}:\n{message}")]
     Invalid { path: PathBuf, message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub storage: Storage,
     pub capture: Capture,
     pub clip: Clip,
     pub audio: Audio,
+    pub notifications: Notifications,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Storage {
     /// Empty means the default, see [`Config::clips_folder`].
@@ -46,7 +51,7 @@ pub struct Storage {
     pub warn_at_percent: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capture {
     pub fps: u32,
@@ -54,32 +59,35 @@ pub struct Capture {
     pub cursor: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
+    pub lengths: Vec<Length>,
+}
+
+/// A clip length and the keys that save it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Length {
     pub seconds: u64,
     pub hotkey: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Audio {
     pub pc_sound: bool,
     pub microphone: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notifications {
+    pub show: bool,
+    pub sound: bool,
+}
+
 impl Config {
-    /// Where the settings file is.
-    pub fn default_path() -> Result<PathBuf, Error> {
-        let folders = ProjectDirs::from("", "", "Lookback").ok_or(Error::NoHome)?;
-        Ok(folders.config_dir().join("config.toml"))
-    }
-
-    /// Where the person's own list of games is.
-    pub fn games_path() -> Result<PathBuf, Error> {
-        Ok(Self::default_path()?.with_file_name("games.toml"))
-    }
-
     /// Reads the settings, and creates the file if there is none.
     pub fn load(path: &Path) -> Result<Self, Error> {
         let io_error = |source| Error::Io {
@@ -103,6 +111,50 @@ impl Config {
         })
     }
 
+    /// Writes the settings that changed. Explanations and everything else that
+    /// is in the file stay as they are.
+    pub fn save(&self, path: &Path) -> Result<(), Error> {
+        self.check().map_err(Error::NotAllowed)?;
+        let old = Self::load(path)?;
+        let save_error = |source| Error::Save {
+            path: path.to_owned(),
+            source,
+        };
+        let text = fs::read_to_string(path).map_err(save_error)?;
+        let mut file: DocumentMut = text
+            .parse()
+            .expect("the file was just read without mistakes");
+
+        let table = |config: &Self| {
+            toml_edit::ser::to_document(config).expect("settings always fit in a settings file")
+        };
+        let (old, new) = (table(&old), table(self));
+        for (name, section) in new.iter() {
+            let section = section.as_table_like().expect("settings are in sections");
+            for (key, value) in section.iter() {
+                if old[name][key].to_string() == value.to_string() {
+                    continue;
+                }
+                // Assigning a whole item would drop the comments around it.
+                let value = value.as_value().expect("a setting is a value").clone();
+                let item = &mut file.entry(name).or_insert(toml_edit::table())[key];
+                match item.as_value_mut() {
+                    Some(place) => {
+                        let decor = place.decor().clone();
+                        *place = value;
+                        *place.decor_mut() = decor;
+                    }
+                    None => *item = toml_edit::value(value),
+                }
+            }
+        }
+
+        // Replace the file in one step, so a crash cannot leave half of it.
+        let unfinished = path.with_extension("toml.part");
+        fs::write(&unfinished, file.to_string()).map_err(save_error)?;
+        fs::rename(&unfinished, path).map_err(save_error)
+    }
+
     /// Anything missing from `text` gets its default.
     fn parse(text: &str) -> Result<Self, String> {
         let mut settings: toml::Table = DEFAULT.parse().expect("the default settings are valid");
@@ -122,7 +174,16 @@ impl Config {
         Ok(config)
     }
 
-    fn check(&self) -> Result<(), String> {
+    /// Says what is wrong if a value is not allowed.
+    pub fn check(&self) -> Result<(), String> {
+        let lengths = &self.clip.lengths;
+        let used_twice = |length: &Length| {
+            let same = |other: &&Length| other.hotkey.eq_ignore_ascii_case(&length.hotkey);
+            lengths.iter().filter(same).count() > 1
+        };
+        if let Some(length) = lengths.iter().find(|length| used_twice(length)) {
+            return Err(format!("{} is used for two clip lengths", length.hotkey));
+        }
         let gb = |value: f64| (0.0..=1_000_000.0).contains(&value);
         for (valid, problem) in [
             (
@@ -146,7 +207,11 @@ impl Config {
                 "bitrate_mbps must be from 1 to 200",
             ),
             (
-                (1..=600).contains(&self.clip.seconds),
+                !lengths.is_empty(),
+                "there must be at least one clip length",
+            ),
+            (
+                lengths.iter().all(|l| (1..=600).contains(&l.seconds)),
                 "seconds must be from 1 to 600",
             ),
         ] {
@@ -157,11 +222,25 @@ impl Config {
         Ok(())
     }
 
-    /// The folder for clips. `None` if none is set and there is no Videos
-    /// folder.
+    /// The longest clip that can be saved, in seconds.
+    pub fn longest_clip(&self) -> u64 {
+        self.clip
+            .lengths
+            .iter()
+            .map(|l| l.seconds)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The Lookback folder in Videos. `None` if there is no Videos folder.
+    pub fn default_clips_folder() -> Option<PathBuf> {
+        Some(UserDirs::new()?.video_dir()?.join("Lookback"))
+    }
+
+    /// The folder for clips. `None` if none is set and there is no default.
     pub fn clips_folder(&self) -> Option<PathBuf> {
         if self.storage.folder.as_os_str().is_empty() {
-            Some(UserDirs::new()?.video_dir()?.join("Lookback"))
+            Self::default_clips_folder()
         } else {
             Some(self.storage.folder.clone())
         }
@@ -185,18 +264,77 @@ mod tests {
 
     #[test]
     fn missing_settings_keep_their_defaults() {
-        let config = Config::parse("[clip]\nseconds = 60").unwrap();
-        assert_eq!(config.clip.seconds, 60);
-        assert_eq!(config.clip.hotkey, "Ctrl+Shift+F10");
-        assert_eq!(config.capture, Config::parse("").unwrap().capture);
+        let defaults = Config::parse("").unwrap();
+        let config = Config::parse("[capture]\nfps = 30").unwrap();
+        assert_eq!(config.capture.fps, 30);
+        assert_eq!(config.capture.bitrate_mbps, defaults.capture.bitrate_mbps);
+        assert_eq!(config.clip, defaults.clip);
+        assert_eq!(defaults.clip.lengths[0].hotkey, "Ctrl+Shift+F10");
+    }
+
+    #[test]
+    fn saving_changes_only_what_changed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        let text = "# mine\n[capture]\nfps = 30 # smooth enough\n";
+        fs::write(&path, text).unwrap();
+
+        let mut config = Config::load(&path).unwrap();
+        config.save(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+
+        config.capture.fps = 90;
+        config.storage.max_storage_gb = 12.5;
+        config.storage.folder = r"D:\My clips".into();
+        config.clip.lengths.push(Length {
+            seconds: 120,
+            hotkey: "Alt+F9".to_owned(),
+        });
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+        let text = fs::read_to_string(&path).unwrap();
+        println!("{text}");
+        assert!(text.starts_with("# mine\n[capture]\nfps = 90 # smooth enough\n"));
+        assert!(!text.contains("cursor"), "unchanged defaults stay out");
+    }
+
+    #[test]
+    fn the_default_file_can_be_changed_and_keeps_its_explanations() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        let mut config = Config::load(&path).unwrap();
+        config.clip.lengths[0].seconds = 45;
+        config.notifications.sound = false;
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+        let comments = |text: &str| text.lines().filter(|l| l.starts_with('#')).count();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(comments(&text), comments(DEFAULT));
+    }
+
+    #[test]
+    fn mistakes_are_never_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        let mut config = Config::load(&path).unwrap();
+        config.clip.lengths.clear();
+        assert!(matches!(config.save(&path), Err(Error::NotAllowed(_))));
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT);
     }
 
     #[test]
     fn points_out_mistakes() {
+        let twice =
+            "[clip]\nlengths = [{ seconds = 5, hotkey = 'F9' }, { seconds = 9, hotkey = 'f9' }]";
         for (text, expected) in [
-            ("[clip]\nsecond = 60", "second"),
-            ("[clip]\nseconds = 0", "seconds must be"),
-            ("[clip]\nseconds = \"long\"", "seconds"),
+            ("[clip]\nlength = 60", "length"),
+            ("[clip]\nlengths = []", "at least one"),
+            (
+                "[clip]\nlengths = [{ seconds = 0, hotkey = 'F9' }]",
+                "seconds must be",
+            ),
+            (twice, "two clip lengths"),
+            ("[capture]\nfps = \"fast\"", "fps"),
             ("[clips]\nseconds = 60", "clips"),
             ("[storage]\nmax_storage_gb = nan", "max_storage_gb must be"),
             ("clip = 5", "clip"),

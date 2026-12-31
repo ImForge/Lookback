@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use lookback_capture::find_window;
-use lookback_config::Config;
+use lookback_config::{Config, Length};
 
 use crate::{
-    library,
-    session::{Hotkey, save_clip, start},
+    hotkeys::{Hotkeys, wait_for_messages},
+    session::{save_clip, start},
 };
 
 /// Everything but the title comes from the settings file unless given here.
@@ -46,8 +46,13 @@ impl Options {
                 *setting = value.clone();
             }
         }
-        replace(&mut config.clip.seconds, &self.seconds);
-        replace(&mut config.clip.hotkey, &self.hotkey);
+        if self.seconds.is_some() || self.hotkey.is_some() {
+            // One length that was asked for replaces the list.
+            let mut length: Length = config.clip.lengths.swap_remove(0);
+            replace(&mut length.seconds, &self.seconds);
+            replace(&mut length.hotkey, &self.hotkey);
+            config.clip.lengths = vec![length];
+        }
         replace(&mut config.capture.fps, &self.fps);
         replace(&mut config.capture.bitrate_mbps, &self.bitrate);
         replace(&mut config.storage.folder, &self.output);
@@ -60,18 +65,35 @@ impl Options {
 /// Records one window until it closes.
 pub fn run(options: &Options, mut config: Config) -> anyhow::Result<()> {
     options.apply(&mut config);
-    let library = library::open(&config)?;
-    let hotkey = Hotkey::register(&config.clip.hotkey)?;
+    let mut hotkeys = Hotkeys::new()?;
+    for length in &config.clip.lengths {
+        hotkeys.add(length)?;
+    }
     let window = find_window(&options.title)?;
     let recorder = start(&window, &config)?;
-    println!(
-        "Recording \"{}\". Press {} to save the last {} seconds, or Ctrl+C here to quit.",
-        window.title, config.clip.hotkey, config.clip.seconds
-    );
+    println!("Recording \"{}\". Press Ctrl+C here to quit.", window.title);
+    for Length { seconds, hotkey } in &config.clip.lengths {
+        println!("{hotkey} saves the last {seconds} seconds.");
+    }
 
     while recorder.is_running() {
-        if hotkey.wait() {
-            save_clip(&recorder, &library, &window.title);
+        wait_for_messages();
+        for seconds in hotkeys.pressed() {
+            // A failed save must not end the recording.
+            match save_clip(&recorder, &config, &window.title, seconds) {
+                Ok(saved) => {
+                    println!(
+                        "Saved {:.1} seconds ({} MB) to {}",
+                        saved.seconds,
+                        saved.clip.bytes.div_ceil(1_000_000),
+                        saved.clip.path.display()
+                    );
+                    if let Some(warning) = saved.warning {
+                        println!("{warning}");
+                    }
+                }
+                Err(error) => eprintln!("The clip was not saved: {error:#}"),
+            }
         }
     }
     recorder.stop()?;

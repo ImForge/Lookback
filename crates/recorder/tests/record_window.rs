@@ -158,7 +158,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
     let folder = std::env::temp_dir().join("lookback-recorder-test");
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("clip.mp4");
-    let clip = recorder.clip().unwrap();
+    let clip = recorder.clip(settings.length).unwrap();
     clip.write(&path).unwrap();
 
     // Recording must end by itself when the window closes.

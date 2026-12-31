@@ -55,6 +55,10 @@ impl Library {
         Ok(Self { folder, rules })
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     pub fn rules(&self) -> &Rules {
         &self.rules
     }

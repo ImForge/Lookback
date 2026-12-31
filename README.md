@@ -2,17 +2,20 @@
 
 A lightweight, open source game clipper for Windows 10 and 11, written in Rust.
 
-Lookback will keep the last few seconds of your game in memory and save them as an MP4 when you press a hotkey. There is no account, no cloud and no upload.
+Lookback keeps the last few seconds of your game in memory and saves them as an MP4 when you press a hotkey. There is no account, no cloud and no upload.
 
-**Status:** early development. It recognises many games, records them into memory and saves the last seconds with a hotkey. There is no tray icon or settings window yet.
+**Status:** early development. It recognises many games, records them into memory and saves the last seconds with a hotkey. There is no ready-made download yet.
 
 ## Try it
 
 You need [Rust](https://rustup.rs) on Windows, including the Visual Studio C++ Build Tools that its installer offers.
 
 ```powershell
-# Wait for a game and record it. Ctrl+Shift+F10 saves the last 30 seconds
+# Start Lookback. Look for its icon next to the clock
 cargo run --release -p lookback
+
+# Open the settings window
+cargo run --release -p lookback -- settings
 
 # See which windows can be captured
 cargo run -p lookback -- windows
@@ -24,7 +27,9 @@ cargo run -p lookback -- snapshot "notepad" -o notepad.png
 cargo run --release -p lookback -- record "notepad"
 ```
 
-Clips have the PC's sound. Add `--mic` to record your microphone too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
+The icon is grey while Lookback waits for a game, and red while it records one. Ctrl+Shift+F10 then saves the last 30 seconds. Click the icon to save a clip with the mouse, mark the last clip as a favorite, or open the settings.
+
+Clips have the PC's sound. Turn on the microphone in the settings, or add `--mic` to `record`, to record your voice too, as a second sound track that you can mix or mute in an editor. Most players only play the first track.
 
 Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --help` lists options for a single run.
 
@@ -32,20 +37,28 @@ Clips go to `Videos\Lookback`, in a folder for each game. `lookback record --hel
 
 Recording starts when a known game opens and stops when it closes. You can still save the last moments for a minute after that.
 
-The built-in list is [`crates/detect/games.toml`](crates/detect/games.toml). Adding a game there is an easy first contribution. To add one just for yourself, use your own list; `lookback settings` shows where it is.
+The built-in list is [`crates/detect/games.toml`](crates/detect/games.toml). Adding a game there is an easy first contribution. To add one just for yourself, use your own list. `lookback settings` prints where it is.
 
 ## Settings and storage
 
-`lookback settings` shows where the settings file is. It explains each setting, such as clip length, quality, hotkey and folder.
+The settings window changes clip lengths, hotkeys, storage, quality, sound and notifications. You can have several clip lengths, each with its own hotkey. Changes work right away.
 
-All clips together may use 5 GB by default. When a clip does not fit, Lookback refuses to save it and tells you. It never deletes anything unless you set `overwrite_oldest = true`. Then it deletes your oldest clips to make room, but never:
+Everything is stored in a text file with explanations, which you can also edit yourself. `lookback settings` prints where it is.
 
-- favorites, which you mark with `lookback favorite` right after saving a clip
+All clips together may use 5 GB by default. When a clip does not fit, Lookback refuses to save it and tells you. It never deletes anything unless you turn that on in the settings. Then it deletes your oldest clips to make room, but never:
+
+- favorites, which you mark in the menu of the tray icon right after saving a clip
 - videos in the folder that Lookback did not make
 
 `lookback clips` lists your clips and the space they use. Each clip has a small `.json` file next to it with its details. Keep the two together.
 
+## Limits
+
 A minimized window cannot be captured, because Windows does not draw it. For games, use borderless windowed mode; exclusive fullscreen may give a black picture.
+
+Windows can hide notifications while you play in full screen. The short sound still tells you: two rising notes when a clip is saved, two falling notes when something is wrong.
+
+If something does not work, "Open log folder" in the menu shows files that explain what happened. They are only on your PC.
 
 ## Anti-cheat
 
@@ -63,8 +76,9 @@ Lookback only uses Windows Graphics Capture, the official Windows screen capture
 | `crates/mux` | Writes compressed video and sound into an MP4 file |
 | `crates/recorder` | Joins the parts above and saves clips |
 | `crates/storage` | Applies the storage limit and keeps track of saved clips |
-| `crates/config` | Reads the settings file |
-| `crates/app` | The `lookback` program |
+| `crates/config` | Reads and writes the settings file |
+| `crates/ui` | The settings window |
+| `crates/app` | The `lookback` program: tray icon, hotkeys, notifications and commands |
 
 ## Working on it
 

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use anyhow::Context;
 use lookback_config::Config;
 use lookback_storage::{Library, Rules};
@@ -45,14 +47,33 @@ pub fn list(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn favorite(config: &Config, favorite: bool) -> anyhow::Result<()> {
+/// Marks the newest clip as a favorite or not, and returns where it is.
+pub fn favorite(config: &Config, favorite: bool) -> anyhow::Result<PathBuf> {
     let clip = open(config)?
         .set_newest_favorite(favorite)?
         .context("there are no clips yet")?;
-    println!(
-        "{} is {} a favorite",
-        clip.path.display(),
-        if favorite { "now" } else { "no longer" }
-    );
-    Ok(())
+    Ok(clip.path)
+}
+
+/// What the tray menu and the settings window show about saved clips.
+pub struct Usage {
+    pub bytes: u64,
+    pub max_bytes: u64,
+    pub warn_at_percent: u8,
+    /// `None` if Lookback has not made any clips yet.
+    pub newest_is_favorite: Option<bool>,
+}
+
+pub fn usage(config: &Config) -> anyhow::Result<Usage> {
+    let library = open(config)?;
+    let clips = library.clips()?;
+    Ok(Usage {
+        bytes: clips.iter().map(|clip| clip.bytes).sum(),
+        max_bytes: library.rules().max_bytes,
+        warn_at_percent: library.rules().warn_at_percent,
+        newest_is_favorite: clips
+            .iter()
+            .rev()
+            .find_map(|clip| clip.details.as_ref().map(|d| d.favorite)),
+    })
 }

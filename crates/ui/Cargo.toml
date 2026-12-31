@@ -1,0 +1,24 @@
+[package]
+name = "lookback-ui"
+description = "The settings window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+eframe.workspace = true
+lookback-config.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+rfd.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+global-hotkey.workspace = true
+tempfile.workspace = true

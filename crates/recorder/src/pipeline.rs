@@ -69,7 +69,8 @@ pub fn run(
             frame = newer;
         }
         let began = Instant::now();
-        if video_size(frame.width(), frame.height()) == (width, height) {
+        let (window_width, window_height) = session.size();
+        if video_size(window_width, window_height) == (width, height) {
             right_size_at = began;
         }
         let changed = began - right_size_at > SIZE_SETTLES_AFTER;

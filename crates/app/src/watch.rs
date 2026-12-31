@@ -1,17 +1,28 @@
-//! Waits for games, and records each one for as long as it is open.
+//! What Lookback does all day: it waits for games, records each one for as
+//! long as it is open, and answers the hotkeys and the tray icon.
 
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant, SystemTime},
+};
 
 use lookback_config::Config;
 use lookback_detect::{Games, find_running};
 use lookback_recorder::Recorder;
 
 use crate::{
-    library,
-    session::{Hotkey, save_clip, start},
+    files::Files,
+    hotkeys::{Hotkeys, wait_for_messages},
+    library, notify,
+    session::{save_clip, start},
+    settings,
+    tray::{Action, Tray},
 };
 
-/// How often to look for a game. Looking takes about a millisecond.
+/// How often to look for a game and for changed settings. Looking takes about
+/// a millisecond.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// How long to wait after a recording could not start.
@@ -27,61 +38,252 @@ struct Recording {
     ended: Option<Instant>,
 }
 
-pub fn run(config: &Config) -> anyhow::Result<()> {
-    let library = library::open(config)?;
-    let games = Games::load(&Config::games_path()?)?;
-    let hotkey = Hotkey::register(&config.clip.hotkey)?;
-    println!("Waiting for a game. Press Ctrl+C here to quit.");
-
-    let mut recording: Option<Recording> = None;
-    let mut look_at = Instant::now();
+pub fn run(files: Files) -> anyhow::Result<()> {
+    notify::set_up();
+    let mut watcher = Watcher::new(files)?;
+    tracing::info!("waiting for a game");
     loop {
-        if hotkey.wait() {
-            match &recording {
-                Some(r) => save_clip(&r.recorder, &library, &r.game),
-                None => println!("There is nothing to save, because no game is being recorded."),
+        wait_for_messages();
+        for seconds in watcher.hotkeys.pressed() {
+            watcher.save(seconds);
+        }
+        for action in watcher.tray.actions() {
+            match action {
+                Action::Quit => return Ok(()),
+                action => watcher.act(action),
             }
         }
-
-        if let Some(r) = &mut recording {
-            if r.recorder.is_running() {
-                if !r.recorder.size_changed() {
-                    continue;
-                }
-                println!("{} changed size, so recording starts again.", r.game);
-                recording = None;
-                look_at = Instant::now();
-            } else if r.ended.is_none() {
-                println!("{} has closed. Waiting for a game.", r.game);
-                r.ended = Some(Instant::now());
-            } else if r.ended.is_some_and(|at| at.elapsed() > KEEP_AFTER_CLOSE) {
-                recording = None;
-            }
+        if watcher.tray.is_pointed_at() {
+            watcher.show_usage();
         }
-
-        if Instant::now() < look_at {
-            continue;
+        watcher.follow_recording();
+        if Instant::now() >= watcher.look_at {
+            watcher.look_at = Instant::now() + LOOK_EVERY;
+            watcher.follow_settings();
+            watcher.look_for_game()?;
         }
-        look_at = Instant::now() + LOOK_EVERY;
-        let Some((game, window)) = find_running(&games)? else {
-            continue;
+    }
+}
+
+struct Watcher {
+    files: Files,
+    /// When the settings and the list of games were last changed.
+    changed: [Option<SystemTime>; 2],
+    config: Config,
+    games: Games,
+    hotkeys: Hotkeys,
+    tray: Tray,
+    settings: settings::Window,
+    recording: Option<Recording>,
+    look_at: Instant,
+    /// The game that could not be recorded, to report that only once.
+    failed: Option<String>,
+}
+
+impl Watcher {
+    fn new(files: Files) -> anyhow::Result<Self> {
+        let config = files.load_config()?;
+        let games = Games::load(&files.games)?;
+        let watcher = Self {
+            changed: last_changes(&files),
+            hotkeys: ask_for_hotkeys(&config)?,
+            tray: Tray::new(&config.clip.lengths)?,
+            settings: settings::Window::default(),
+            recording: None,
+            look_at: Instant::now(),
+            failed: None,
+            files,
+            config,
+            games,
         };
-        match start(&window, config) {
-            Ok(recorder) => {
-                println!(
-                    "Recording {game}. Press {} to save the last {} seconds.",
-                    config.clip.hotkey, config.clip.seconds
+        watcher.show_usage();
+        Ok(watcher)
+    }
+
+    fn act(&mut self, action: Action) {
+        let result = match action {
+            Action::Save(seconds) => {
+                self.save(seconds);
+                Ok(())
+            }
+            Action::FavoriteLast(favorite) => {
+                let result = library::favorite(&self.config, favorite);
+                self.show_usage();
+                result.map(|_| ())
+            }
+            Action::OpenClips => {
+                library::open(&self.config).and_then(|library| open_folder(library.folder()))
+            }
+            Action::OpenLogs => open_folder(&self.files.logs),
+            Action::Settings => self.settings.open(&self.files),
+            Action::Quit => Ok(()),
+        };
+        if let Err(error) = result {
+            self.problem("That did not work", &format!("{error:#}"));
+        }
+    }
+
+    fn save(&self, seconds: u64) {
+        let Some(recording) = &self.recording else {
+            let text = "No game is being recorded right now.";
+            return self.problem("There is nothing to save", text);
+        };
+        match save_clip(&recording.recorder, &self.config, &recording.game, seconds) {
+            Ok(saved) => {
+                let mut text = format!("The last {:.0} seconds", saved.seconds);
+                if let Some(warning) = saved.warning {
+                    text = format!("{text}. {warning}");
+                }
+                notify::saved(
+                    &self.config.notifications,
+                    &format!("Clip saved: {}", recording.game),
+                    &text,
+                    &saved.clip.path,
                 );
-                recording = Some(Recording {
+            }
+            Err(error) => self.problem("The clip was not saved", &format!("{error:#}")),
+        }
+        self.show_usage();
+    }
+
+    fn problem(&self, title: &str, text: &str) {
+        notify::problem(&self.config.notifications, title, text);
+    }
+
+    fn show_usage(&self) {
+        let usage = library::usage(&self.config)
+            .inspect_err(|error| tracing::warn!("could not read the clips folder: {error:#}"))
+            .ok();
+        if let Err(error) = self.tray.show_usage(usage.as_ref()) {
+            tracing::warn!("could not update the menu: {error:#}");
+        }
+    }
+
+    /// Shows in the tray what `recording` holds now.
+    fn show_recording(&self) {
+        let running = self.recording.as_ref().filter(|r| r.ended.is_none());
+        let shown = self.tray.show_recording(running.map(|r| r.game.as_str()));
+        if let Err(error) = shown {
+            tracing::warn!("could not update the icon: {error:#}");
+        }
+        self.tray.allow_saving(self.recording.is_some());
+    }
+
+    fn follow_recording(&mut self) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        if recording.recorder.is_running() {
+            if !recording.recorder.size_changed() {
+                return;
+            }
+            tracing::info!(
+                game = recording.game,
+                "changed size, so recording starts again"
+            );
+            self.recording = None;
+            self.look_at = Instant::now();
+        } else if let Some(ended) = recording.ended {
+            if ended.elapsed() < KEEP_AFTER_CLOSE {
+                return;
+            }
+            self.recording = None;
+        } else {
+            tracing::info!(game = recording.game, "closed, waiting for a game");
+            recording.ended = Some(Instant::now());
+        }
+        self.show_recording();
+    }
+
+    fn look_for_game(&mut self) -> anyhow::Result<()> {
+        if self.recording.as_ref().is_some_and(|r| r.ended.is_none()) {
+            return Ok(());
+        }
+        let Some((game, window)) = find_running(&self.games)? else {
+            self.failed = None;
+            return Ok(());
+        };
+        match start(&window, &self.config) {
+            Ok(recorder) => {
+                tracing::info!(game, "recording a game");
+                self.failed = None;
+                self.recording = Some(Recording {
                     game,
                     recorder,
                     ended: None,
                 });
+                self.show_recording();
             }
             Err(error) => {
-                tracing::warn!(game, %error, "could not start recording, trying again soon");
-                look_at = Instant::now() + RETRY_AFTER;
+                self.look_at = Instant::now() + RETRY_AFTER;
+                if self.failed.as_ref() != Some(&game) {
+                    let title = format!("Could not record {game}");
+                    self.problem(&title, &format!("{error}. Lookback keeps trying."));
+                    self.failed = Some(game);
+                }
             }
         }
+        Ok(())
     }
+
+    /// Uses changed settings right away.
+    fn follow_settings(&mut self) {
+        let changed = last_changes(&self.files);
+        if changed == self.changed {
+            return;
+        }
+        self.changed = changed;
+        if let Err(error) = self.use_new_settings() {
+            let text = format!("{error:#}\nThe old settings stay in use.");
+            self.problem("The new settings do not work", &text);
+        }
+        self.show_usage();
+    }
+
+    fn use_new_settings(&mut self) -> anyhow::Result<()> {
+        // Read both before changing anything.
+        let config = self.files.load_config()?;
+        self.games = Games::load(&self.files.games)?;
+        let old = std::mem::replace(&mut self.config, config);
+        let new = &self.config;
+        tracing::info!("using new settings");
+
+        if old.clip != new.clip {
+            self.tray.set_lengths(&new.clip.lengths)?;
+            self.hotkeys = {
+                // Give the old keys back first, in case they are used again.
+                self.hotkeys.clear();
+                ask_for_hotkeys(new)?
+            };
+        }
+        let restart = old.capture != new.capture
+            || old.audio != new.audio
+            || old.longest_clip() != new.longest_clip();
+        if restart && self.recording.as_ref().is_some_and(|r| r.ended.is_none()) {
+            self.recording = None;
+        }
+        self.show_recording();
+        Ok(())
+    }
+}
+
+/// Keys that another program has are reported, and the others still work.
+fn ask_for_hotkeys(config: &Config) -> anyhow::Result<Hotkeys> {
+    let mut hotkeys = Hotkeys::new()?;
+    for length in &config.clip.lengths {
+        if let Err(error) = hotkeys.add(length) {
+            let text = format!("{error}. You can choose other keys in the settings.");
+            notify::problem(&config.notifications, "A hotkey does not work", &text);
+        }
+    }
+    Ok(hotkeys)
+}
+
+fn last_changes(files: &Files) -> [Option<SystemTime>; 2] {
+    [&files.config, &files.games].map(|path| fs::metadata(path).and_then(|m| m.modified()).ok())
+}
+
+fn open_folder(folder: &Path) -> anyhow::Result<()> {
+    Command::new("explorer.exe").arg(folder).spawn()?;
+    Ok(())
 }

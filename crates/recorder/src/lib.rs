@@ -2,8 +2,8 @@
 //!
 //! A thread in the background repeats three steps for every frame: take the
 //! newest picture of the window, encode it, and put the result in the ring
-//! buffer. Each sound source has a thread of its own that does the same. Saving a clip only copies packets out of that buffer, so recording
-//! never stops for it.
+//! buffer. Each sound source has a thread of its own that does the same. Saving a
+//! clip only copies packets out of that buffer, so recording never stops for it.
 #![cfg(windows)]
 
 mod clock;
@@ -239,11 +239,12 @@ impl Recorder {
         self.shared.size_changed.load(Ordering::Relaxed)
     }
 
-    /// Takes the last [`Settings::length`] out of memory. This is quick, and
-    /// recording goes on. Returns `None` if nothing has been recorded yet.
-    pub fn clip(&self) -> Option<Clip> {
+    /// Takes the last moments out of memory, up to [`Settings::length`]. This
+    /// is quick, and recording goes on. Returns `None` if nothing has been
+    /// recorded yet.
+    pub fn clip(&self, length: Duration) -> Option<Clip> {
         let recording = self.shared.recording();
-        let video = recording.buffer.clip(self.settings.length);
+        let video = recording.buffer.clip(length);
         let start = video.first()?.time;
         Some(Clip {
             sound: recording

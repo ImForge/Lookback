@@ -1,4 +1,5 @@
-# Lookback settings. Save this file and start Lookback again to use changes.
+# Lookback settings. The settings window changes this file, and you can edit it
+# yourself too. Lookback notices when you save it.
 # To go back to the defaults, delete this file.
 
 [storage]
@@ -26,14 +27,24 @@ bitrate_mbps = 20
 cursor = true
 
 [clip]
-# How long a clip is, from 1 to 600. The last seconds are always kept in
-# memory: about 75 MB for 30 seconds at 20 Mbps.
-seconds = 30
-# The keys that save a clip.
-hotkey = "Ctrl+Shift+F10"
+# How long clips are, in seconds from 1 to 600, and the keys that save each
+# length. Add lines for more lengths, each with its own keys, such as:
+#   { seconds = 120, hotkey = "Ctrl+Shift+F9" },
+# The longest one decides how much is kept in memory: about 75 MB for 30
+# seconds at 20 Mbps.
+lengths = [
+    { seconds = 30, hotkey = "Ctrl+Shift+F10" },
+]
 
 [audio]
 # Record the sound that plays on the PC.
 pc_sound = true
 # Record the microphone, as a second sound track.
 microphone = false
+
+[notifications]
+# Show a Windows notification when a clip is saved, or could not be saved.
+# Windows may hide these while you play in full screen.
+show = true
+# Play a short sound at those moments. You hear it while playing too.
+sound = true

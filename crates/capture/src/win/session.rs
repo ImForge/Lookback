@@ -130,6 +130,14 @@ impl CaptureSession {
         !exists || self.closed.load(Ordering::Relaxed)
     }
 
+    /// The size of the window's picture. After a resize this can change before
+    /// there is a frame of the new size, and a window that stands still may
+    /// never send one.
+    pub fn size(&self) -> (u32, u32) {
+        let SizeInt32 { Width, Height } = self.pool_size;
+        (Width.max(0) as u32, Height.max(0) as u32)
+    }
+
     /// The newest frame that has arrived since the last call, if any. Older
     /// ones are thrown away. This never waits.
     pub fn latest_frame(&mut self) -> Result<Option<GpuFrame>> {
