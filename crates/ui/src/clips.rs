@@ -462,8 +462,18 @@ fn card(ui: &mut Ui, clip: &Clip, picture: Option<&TextureHandle>, size: Vec2) -
         || "not made by Lookback".to_owned(),
         |details| ago(details.saved_at),
     );
-    let text = format!("{}  ·  {when}  ·  {}", game(clip), size_text(clip.bytes));
-    ui.add(Label::new(RichText::new(text).small().color(FAINT)).truncate());
+    let small = |text: &str| RichText::new(text).small().color(FAINT);
+    ui.spacing_mut().interact_size.y = 14.0;
+    // If there is too little room, only the name of the game gets shorter.
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(small(&format!("{when}  ·  {}", size_text(clip.bytes))));
+            ui.add_space(6.0);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(small(&game(clip))).truncate());
+            });
+        });
+    });
     action
 }
 
