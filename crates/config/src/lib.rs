@@ -33,11 +33,18 @@ pub enum Error {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    pub general: General,
     pub storage: Storage,
     pub capture: Capture,
     pub clip: Clip,
     pub audio: Audio,
     pub notifications: Notifications,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct General {
+    pub start_with_windows: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +64,7 @@ pub struct Capture {
     pub fps: u32,
     pub bitrate_mbps: u32,
     pub max_height: u32,
+    pub max_memory_mb: u32,
     pub cursor: bool,
 }
 
@@ -188,6 +196,10 @@ impl Config {
         let gb = |value: f64| (0.0..=1_000_000.0).contains(&value);
         for (valid, problem) in [
             (
+                (20..=16_000).contains(&self.capture.max_memory_mb),
+                "max_memory_mb must be from 20 to 16000",
+            ),
+            (
                 (240..=2160).contains(&self.capture.max_height),
                 "max_height must be from 240 to 2160",
             ),
@@ -235,6 +247,12 @@ impl Config {
             .map(|l| l.seconds)
             .max()
             .unwrap_or(0)
+    }
+
+    /// How much memory the longest clip needs, in MB.
+    pub fn memory_needed_mb(&self) -> u64 {
+        // Megabits to megabytes.
+        u64::from(self.capture.bitrate_mbps) * self.longest_clip() / 8
     }
 
     /// The Lookback folder in Videos. `None` if there is no Videos folder.

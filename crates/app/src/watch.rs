@@ -3,8 +3,6 @@
 
 use std::{
     fs,
-    path::Path,
-    process::Command,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -13,12 +11,13 @@ use lookback_detect::{Games, find_running};
 use lookback_recorder::Recorder;
 
 use crate::{
+    autostart,
     files::Files,
     hotkeys::{Hotkeys, wait_for_messages},
     library, notify,
     session::{save_clip, start},
-    settings,
     tray::{Action, Tray},
+    window,
 };
 
 /// How often to look for a game and for changed settings. Looking takes about
@@ -53,8 +52,12 @@ pub fn run(files: Files) -> anyhow::Result<()> {
                 action => watcher.act(action),
             }
         }
-        if watcher.tray.is_pointed_at() {
+        let mouse = watcher.tray.mouse();
+        if mouse.entered {
             watcher.show_usage();
+        }
+        if mouse.clicked {
+            watcher.act(Action::OpenWindow);
         }
         watcher.follow_recording();
         if Instant::now() >= watcher.look_at {
@@ -73,7 +76,6 @@ struct Watcher {
     games: Games,
     hotkeys: Hotkeys,
     tray: Tray,
-    settings: settings::Window,
     recording: Option<Recording>,
     look_at: Instant,
     /// The game that could not be recorded, to report that only once.
@@ -90,7 +92,6 @@ impl Watcher {
             changed: last_changes(&files),
             hotkeys: ask_for_hotkeys(&config)?,
             tray: Tray::new(&config.clip.lengths)?,
-            settings: settings::Window::default(),
             recording: None,
             look_at: Instant::now(),
             failed: None,
@@ -100,7 +101,20 @@ impl Watcher {
             games,
         };
         watcher.show_usage();
+        watcher.show_recording();
+        watcher.start_with_windows();
         Ok(watcher)
+    }
+
+    /// Follows the setting. Copies with a settings file of their own, such as
+    /// for testing, never start with Windows.
+    fn start_with_windows(&self) {
+        if !self.files.are_default {
+            return;
+        }
+        if let Err(error) = autostart::set(self.config.general.start_with_windows) {
+            tracing::warn!("could not change the start of Windows: {error:#}");
+        }
     }
 
     fn act(&mut self, action: Action) {
@@ -115,10 +129,10 @@ impl Watcher {
                 result.map(|_| ())
             }
             Action::OpenClips => {
-                library::open(&self.config).and_then(|library| open_folder(library.folder()))
+                library::open(&self.config).and_then(|library| window::open_path(library.folder()))
             }
-            Action::OpenLogs => open_folder(&self.files.logs),
-            Action::Settings => self.settings.open(&self.files),
+            Action::OpenLogs => window::open_path(&self.files.logs),
+            Action::OpenWindow => window::open(&self.files),
             Action::Quit => Ok(()),
         };
         if let Err(error) = result {
@@ -168,6 +182,10 @@ impl Watcher {
         let shown = self.tray.show_recording(running.map(|r| r.game.as_str()));
         if let Err(error) = shown {
             tracing::warn!("could not update the icon: {error:#}");
+        }
+        let game = running.map(|r| r.game.as_str());
+        if let Err(error) = window::write_status(&self.files, game) {
+            tracing::warn!(%error, "the window may show an old status");
         }
         self.tray.allow_saving(self.recording.is_some());
     }
@@ -267,6 +285,9 @@ impl Watcher {
                 ask_for_hotkeys(new)?
             };
         }
+        if old.general != new.general {
+            self.start_with_windows();
+        }
         let restart = old.capture != new.capture
             || old.audio != new.audio
             || old.longest_clip() != new.longest_clip();
@@ -292,9 +313,4 @@ fn ask_for_hotkeys(config: &Config) -> anyhow::Result<Hotkeys> {
 
 fn last_changes(files: &Files) -> [Option<SystemTime>; 2] {
     [&files.config, &files.games].map(|path| fs::metadata(path).and_then(|m| m.modified()).ok())
-}
-
-fn open_folder(folder: &Path) -> anyhow::Result<()> {
-    Command::new("explorer.exe").arg(folder).spawn()?;
-    Ok(())
 }

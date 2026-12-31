@@ -1,0 +1,213 @@
+//! Opens the window with clips and settings.
+//!
+//! The window runs as a program of its own: Lookback starts itself a second
+//! time with the `window` command. Drawing a window needs far more memory than
+//! recording does, and this way all of it is given back on closing. The two
+//! talk through small files.
+
+use std::{
+    fs,
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::bail;
+use lookback_config::Config;
+use lookback_storage::Library;
+use lookback_ui::{Picture, Status, System, TITLE, Window};
+use windows::{
+    Win32::UI::{
+        Shell::{
+            FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+            SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteW,
+        },
+        WindowsAndMessaging::{
+            FindWindowW, IsIconic, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+        },
+    },
+    core::{HSTRING, PCWSTR},
+};
+
+use crate::{cli, files::Files, library, thumbnail, tray};
+
+/// Opens the window, or brings it to the front.
+pub fn open(files: &Files) -> anyhow::Result<()> {
+    // SAFETY: the texts are valid, and Windows accepts any window handle.
+    let found = unsafe { FindWindowW(None, &HSTRING::from(TITLE)) };
+    if let Ok(window) = found
+        && !window.is_invalid()
+    {
+        // SAFETY: as above.
+        unsafe {
+            if IsIconic(window).as_bool() {
+                let _ = ShowWindow(window, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(window);
+        }
+        return Ok(());
+    }
+    start_again(files, "window")
+}
+
+/// Starts another copy of this program with the same settings file.
+fn start_again(files: &Files, argument: &str) -> anyhow::Result<()> {
+    let mut command = Command::new(std::env::current_exe()?);
+    if !files.are_default {
+        command.arg("--config").arg(&files.config);
+    }
+    command.arg(argument).spawn()?;
+    Ok(())
+}
+
+/// Shows the window until it is closed.
+pub fn show(files: &Files) -> anyhow::Result<()> {
+    let config = files.load_config()?;
+    let window = Window::new(
+        config,
+        Outside {
+            files: files.clone(),
+        },
+    );
+    lookback_ui::show(window, tray::window_picture()).map_err(anyhow::Error::msg)
+}
+
+/// Remembers what is being recorded, for the window to show.
+pub fn write_status(files: &Files, game: Option<&str>) -> std::io::Result<()> {
+    fs::write(&files.status, game.unwrap_or_default())
+}
+
+struct Outside {
+    files: Files,
+}
+
+fn text<T>(result: anyhow::Result<T>) -> Result<T, String> {
+    result.map_err(|error| format!("{error:#}"))
+}
+
+impl System for Outside {
+    fn library(&self, config: &Config) -> Result<Library, String> {
+        text(library::open(config))
+    }
+
+    fn save_settings(&self, config: &Config) -> Result<(), String> {
+        let save = || {
+            let folder = &config.storage.folder;
+            if !folder.as_os_str().is_empty() && !folder.is_absolute() {
+                bail!("The folder must be a full path, such as D:\\Clips");
+            }
+            library::open(config)?;
+            Ok(config.save(&self.files.config)?)
+        };
+        text(save())
+    }
+
+    fn status(&self) -> Status {
+        if !cli::is_running(&self.files) {
+            return Status::NotRunning;
+        }
+        match fs::read_to_string(&self.files.status) {
+            Ok(game) if !game.is_empty() => Status::Recording(game),
+            _ => Status::Waiting,
+        }
+    }
+
+    fn start(&self) -> Result<(), String> {
+        text(start_again(&self.files, cli::BACKGROUND))
+    }
+
+    fn open(&self, path: &Path) -> Result<(), String> {
+        text(open_path(path))
+    }
+
+    fn show_in_folder(&self, file: &Path) -> Result<(), String> {
+        // Explorer wants quotes in a place where Rust would not put them. File
+        // names cannot contain quotes themselves.
+        let argument = format!("/select,\"{}\"", file.display());
+        let started = Command::new("explorer.exe").raw_arg(argument).spawn();
+        started.map(|_| ()).map_err(|error| error.to_string())
+    }
+
+    fn move_to_recycle_bin(&self, files: &[PathBuf]) -> Result<(), String> {
+        text(recycle(files))
+    }
+
+    fn choose_folder(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new().pick_folder()
+    }
+
+    fn thumbnailer(&self) -> fn(&Path) -> Option<Picture> {
+        thumbnail::make
+    }
+
+    fn games_file(&self) -> PathBuf {
+        self.files.games.clone()
+    }
+
+    fn logs_folder(&self) -> PathBuf {
+        self.files.logs.clone()
+    }
+}
+
+/// Opens a file or folder in the program that Windows uses for it.
+pub fn open_path(path: &Path) -> anyhow::Result<()> {
+    if !path.exists() {
+        bail!("{} does not exist", path.display());
+    }
+    // SAFETY: the path is valid text, and the rest may be empty.
+    let result =
+        unsafe { ShellExecuteW(None, None, &HSTRING::from(path), None, None, SW_SHOWNORMAL) };
+    let code = result.0 as usize;
+    // For files like games.toml, Windows may not know a program.
+    const NO_PROGRAM: usize = 31;
+    match code {
+        NO_PROGRAM if path.is_file() => {
+            Command::new("notepad.exe").arg(path).spawn()?;
+            Ok(())
+        }
+        // Windows promises more than 32 when it worked.
+        33.. => Ok(()),
+        code => bail!("Windows could not open {} (error {code})", path.display()),
+    }
+}
+
+fn recycle(files: &[PathBuf]) -> anyhow::Result<()> {
+    // Windows wants one text with a zero after each path, and one at the end.
+    let mut paths: Vec<u16> = Vec::new();
+    for file in files {
+        let file = std::path::absolute(file)?;
+        paths.extend(HSTRING::from(file.as_path()).iter());
+        paths.push(0);
+    }
+    paths.push(0);
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(paths.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    // SAFETY: `paths` is a valid list and lives until the call is done.
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    if code != 0 || operation.fAnyOperationsAborted.as_bool() {
+        bail!("Windows could not delete the clip (error {code}). Is it open in another program?");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deletes_exactly_the_files_that_were_asked_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        for name in ["a b.mp4", "a b.json", "a.mp4"] {
+            fs::write(path(name), "Lookback test").unwrap();
+        }
+        recycle(&[path("a b.mp4"), path("a b.json")]).unwrap();
+        assert!(!path("a b.mp4").exists());
+        assert!(!path("a b.json").exists());
+        assert!(path("a.mp4").exists());
+    }
+}

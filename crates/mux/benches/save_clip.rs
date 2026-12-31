@@ -27,7 +27,7 @@ fn packet(number: u64) -> Packet {
 }
 
 fn measure(criterion: &mut Criterion) {
-    let mut buffer = RingBuffer::new(CLIP);
+    let mut buffer = RingBuffer::new(CLIP, usize::MAX);
     let mut number = 0;
     while number < 40 * FPS {
         buffer.push(packet(number));

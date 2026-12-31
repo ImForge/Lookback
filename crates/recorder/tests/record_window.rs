@@ -139,6 +139,7 @@ fn saved_clip_plays_and_holds_the_last_seconds() {
     let window = find_window("Lookback recorder test").unwrap();
     let settings = Settings {
         length: Duration::from_secs(2),
+        max_bytes: usize::MAX,
         fps: FPS,
         bits_per_second: 4_000_000,
         max_height: 2160,

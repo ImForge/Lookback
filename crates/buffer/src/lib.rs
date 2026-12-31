@@ -26,15 +26,18 @@ type Group = Vec<Packet>;
 
 pub struct RingBuffer {
     window: Duration,
+    max_bytes: usize,
     groups: VecDeque<Group>,
     bytes: usize,
 }
 
 impl RingBuffer {
-    /// Makes a buffer that can give back clips of up to `window` long.
-    pub fn new(window: Duration) -> Self {
+    /// Makes a buffer that can give back clips of up to `window` long, or
+    /// shorter ones if that would take more than `max_bytes`.
+    pub fn new(window: Duration, max_bytes: usize) -> Self {
         Self {
             window,
+            max_bytes,
             groups: VecDeque::new(),
             bytes: 0,
         }
@@ -54,9 +57,10 @@ impl RingBuffer {
             group.push(packet);
         }
 
-        // The oldest group can go once the group after it covers the window.
+        // The oldest group can go once the group after it covers the window. It
+        // has to go when memory runs out.
         while let Some(second) = self.groups.get(1)
-            && now.saturating_sub(second[0].time) >= self.window
+            && (now.saturating_sub(second[0].time) >= self.window || self.bytes > self.max_bytes)
         {
             let oldest = self.groups.pop_front().unwrap_or_default();
             self.bytes -= oldest.iter().map(|p| p.data.len()).sum::<usize>();
@@ -110,7 +114,7 @@ mod tests {
     #[test]
     fn holds_for_every_moment_of_a_long_recording() {
         let window = Duration::from_secs(3);
-        let mut buffer = RingBuffer::new(window);
+        let mut buffer = RingBuffer::new(window, usize::MAX);
         for n in 0..200 {
             buffer.push(packet(n));
             let clip = buffer.clip(window);
@@ -130,8 +134,21 @@ mod tests {
     }
 
     #[test]
+    fn never_uses_more_memory_than_allowed() {
+        // A second of video is 1000 bytes here.
+        let mut buffer = RingBuffer::new(Duration::from_secs(60), 5000);
+        for n in 0..300 {
+            buffer.push(packet(n));
+            assert!(buffer.bytes() <= 5000);
+        }
+        let clip = buffer.clip(Duration::from_secs(60));
+        assert!(clip[0].keyframe);
+        assert!(clip.len() >= 40, "{}", clip.len());
+    }
+
+    #[test]
     fn can_cut_a_shorter_clip() {
-        let mut buffer = RingBuffer::new(Duration::from_secs(5));
+        let mut buffer = RingBuffer::new(Duration::from_secs(5), usize::MAX);
         (0..=80).for_each(|n| buffer.push(packet(n)));
         let clip = buffer.clip(Duration::from_secs(2));
         assert_eq!(clip[0].time, Duration::from_secs(6));
@@ -142,7 +159,7 @@ mod tests {
 
     #[test]
     fn ignores_packets_before_the_first_keyframe() {
-        let mut buffer = RingBuffer::new(Duration::from_secs(3));
+        let mut buffer = RingBuffer::new(Duration::from_secs(3), usize::MAX);
         buffer.push(packet(1));
         assert!(buffer.clip(Duration::from_secs(3)).is_empty());
         assert_eq!(buffer.bytes(), 0);

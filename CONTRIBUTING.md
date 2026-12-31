@@ -42,7 +42,7 @@ mux       an MP4 file, when you press the hotkey
 storage   is there room for it, and where does it go
 ```
 
-`recorder` runs the middle part on background threads. `config` reads and writes the settings file, `ui` draws the settings window, and `app` ties everything to the tray icon and hotkeys. The start of each `lib.rs` says more.
+`recorder` runs the middle part on background threads. `config` reads and writes the settings file, `ui` draws the window, and `app` ties everything to the tray icon and hotkeys. The start of each `lib.rs` says more.
 
 Three rules hold everywhere:
 
@@ -62,7 +62,7 @@ GitHub runs the same three on Windows and Linux for every pull request.
 
 **Without a graphics card**, such as in a virtual machine, everything still works: Windows draws and encodes in software. The tests open a small coloured window, record it, and decode the clip again.
 
-**Without Windows**, the storage rules, settings, settings window, buffer, MP4 writer, list of games and sound timing can be built and tested. Check the rest with `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc`.
+**Without Windows**, the storage rules, settings, window, buffer, MP4 writer, list of games and sound timing can be built and tested. `cargo run -p lookback-ui --example window` opens the window with example clips. Check the rest with `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc`.
 
 Tests must never record a microphone.
 

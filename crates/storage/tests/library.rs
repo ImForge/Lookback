@@ -101,3 +101,27 @@ fn clips_from_the_same_second_get_different_names() {
         ["a (2).json", "a (2).mp4", "a.json", "a.mp4"]
     );
 }
+
+#[test]
+fn renames_a_clip_with_its_details() {
+    let (folder, library) = open(RULES);
+    save(&library, "a", 1, 10).unwrap();
+    save(&library, "b", 2, 10).unwrap();
+    let mut clip = library.clips().unwrap().remove(0);
+    library.set_favorite(&mut clip, true).unwrap();
+
+    library.rename(&mut clip, "../best: win?").unwrap();
+    assert_eq!(
+        names(&folder),
+        ["b.json", "b.mp4", "best win.json", "best win.mp4"]
+    );
+    library.rename(&mut clip, "b").unwrap();
+    assert_eq!(
+        names(&folder),
+        ["b (2).json", "b (2).mp4", "b.json", "b.mp4"]
+    );
+
+    let clips = library.clips().unwrap();
+    assert_eq!(clips[0], clip, "it keeps its time and its star");
+    assert_eq!(clip.files().len(), 2);
+}

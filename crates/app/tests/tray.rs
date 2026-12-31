@@ -60,6 +60,7 @@ fn runs_in_the_tray_and_follows_the_settings_file() {
     let program = Command::new(env!("CARGO_BIN_EXE_lookback"))
         .arg("--config")
         .arg(&config)
+        .arg("--background")
         .spawn()
         .unwrap();
     let mut running = Running(program);

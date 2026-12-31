@@ -3,8 +3,9 @@
 use anyhow::Context;
 use lookback_config::Length;
 use lookback_storage::size_text;
+use lookback_ui::Picture;
 use tray_icon::{
-    Icon, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{
         CheckMenuItem, Icon as MenuIcon, IconMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem,
         PredefinedMenuItem,
@@ -18,9 +19,16 @@ pub enum Action {
     Save(u64),
     FavoriteLast(bool),
     OpenClips,
-    Settings,
+    OpenWindow,
     OpenLogs,
     Quit,
+}
+
+#[derive(Default)]
+pub struct Mouse {
+    /// It moved onto the icon, so the menu may open soon.
+    pub entered: bool,
+    pub clicked: bool,
 }
 
 pub struct Tray {
@@ -31,7 +39,7 @@ pub struct Tray {
     favorite: CheckMenuItem,
     storage: IconMenuItem,
     open_clips: MenuItem,
-    settings: MenuItem,
+    window: MenuItem,
     open_logs: MenuItem,
     quit: MenuItem,
 }
@@ -40,7 +48,9 @@ impl Tray {
     pub fn new(lengths: &[Length]) -> anyhow::Result<Self> {
         let item = |text: &str| MenuItem::new(text, true, None);
         let tray = Self {
+            // A click opens the window, and a right click the menu.
             icon: TrayIconBuilder::new()
+                .with_menu_on_left_click(false)
                 .build()
                 .context("could not add an icon next to the clock")?,
             status: MenuItem::new("", false, None),
@@ -48,7 +58,7 @@ impl Tray {
             favorite: CheckMenuItem::new("Last clip is a favorite", false, false, None),
             storage: IconMenuItem::new("", false, None, None),
             open_clips: item("Open clips folder"),
-            settings: item("Settings..."),
+            window: item("Open Lookback"),
             open_logs: item("Open log folder"),
             quit: item("Quit Lookback"),
         };
@@ -71,7 +81,7 @@ impl Tray {
 
         let line = PredefinedMenuItem::separator;
         let (first, second, third) = (line(), line(), line());
-        let mut items: Vec<&dyn IsMenuItem> = vec![&self.status, &first];
+        let mut items: Vec<&dyn IsMenuItem> = vec![&self.window, &self.status, &first];
         items.extend(self.save.iter().map(|(item, _)| item as &dyn IsMenuItem));
         items.extend([
             &self.favorite as &dyn IsMenuItem,
@@ -79,7 +89,6 @@ impl Tray {
             &self.storage,
             &self.open_clips,
             &third,
-            &self.settings,
             &self.open_logs,
             &self.quit,
         ]);
@@ -131,13 +140,21 @@ impl Tray {
         Ok(())
     }
 
-    /// Whether the mouse moved onto the icon, so the menu may open soon.
-    pub fn is_pointed_at(&self) -> bool {
-        TrayIconEvent::receiver()
-            .try_iter()
-            .filter(|event| matches!(event, TrayIconEvent::Enter { .. }))
-            .count()
-            > 0
+    /// What the mouse did on the icon since the last call.
+    pub fn mouse(&self) -> Mouse {
+        let mut mouse = Mouse::default();
+        for event in TrayIconEvent::receiver().try_iter() {
+            match event {
+                TrayIconEvent::Enter { .. } => mouse.entered = true,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } => mouse.clicked = true,
+                _ => {}
+            }
+        }
+        mouse
     }
 
     /// What was clicked in the menu since the last call.
@@ -155,7 +172,7 @@ impl Tray {
                 }
                 [
                     (&self.open_clips, Action::OpenClips),
-                    (&self.settings, Action::Settings),
+                    (&self.window, Action::OpenWindow),
                     (&self.open_logs, Action::OpenLogs),
                     (&self.quit, Action::Quit),
                 ]
@@ -168,7 +185,7 @@ impl Tray {
 }
 
 /// Width and height in pixels.
-pub const PICTURE_SIZE: u32 = 32;
+const PICTURE_SIZE: u32 = 32;
 
 const BLUE: [u8; 3] = [60, 105, 215];
 const GREY: [u8; 3] = [100, 110, 125];
@@ -184,10 +201,14 @@ fn tray_picture(recording: bool) -> anyhow::Result<Icon> {
     Ok(Icon::from_rgba(pixels, PICTURE_SIZE, PICTURE_SIZE)?)
 }
 
-/// The same picture for the settings window, in the colour of the program's
+/// The same picture for the window, in the colour of the program's
 /// own icon.
-pub fn window_picture() -> Vec<u8> {
-    picture(BLUE)
+pub fn window_picture() -> Picture {
+    Picture {
+        width: PICTURE_SIZE as usize,
+        height: PICTURE_SIZE as usize,
+        rgba: picture(BLUE),
+    }
 }
 
 fn picture(disc: [u8; 3]) -> Vec<u8> {

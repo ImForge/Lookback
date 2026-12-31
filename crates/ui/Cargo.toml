@@ -1,6 +1,6 @@
 [package]
 name = "lookback-ui"
-description = "The settings window"
+description = "The window with clips and settings"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,9 +14,7 @@ workspace = true
 [dependencies]
 eframe.workspace = true
 lookback-config.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-rfd.workspace = true
+lookback-storage.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true

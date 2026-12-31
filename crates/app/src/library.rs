@@ -55,7 +55,7 @@ pub fn favorite(config: &Config, favorite: bool) -> anyhow::Result<PathBuf> {
     Ok(clip.path)
 }
 
-/// What the tray menu and the settings window show about saved clips.
+/// What the tray menu and the window show about saved clips.
 pub struct Usage {
     pub bytes: u64,
     pub max_bytes: u64,

@@ -1,6 +1,10 @@
-# Lookback settings. The settings window changes this file, and you can edit it
+# Lookback settings. Lookback's window changes this file, and you can edit it
 # yourself too. Lookback notices when you save it.
 # To go back to the defaults, delete this file.
+
+[general]
+# Start Lookback when you sign in to Windows. It then waits next to the clock.
+start_with_windows = true
 
 [storage]
 # Where clips are saved. Leave it empty for the Lookback folder in Videos.
@@ -26,6 +30,9 @@ bitrate_mbps = 20
 # The largest height of the video in pixels, from 240 to 2160. Taller pictures
 # are made smaller, which needs less quality to look good.
 max_height = 1080
+# The most memory for the last moments of video, in MB from 20 to 16000. Clips
+# get shorter than you asked for if this is too little.
+max_memory_mb = 500
 # Show the mouse cursor in clips.
 cursor = true
 

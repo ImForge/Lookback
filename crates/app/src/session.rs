@@ -16,6 +16,7 @@ pub fn start(window: &WindowInfo, config: &Config) -> lookback_recorder::Result<
         window,
         Settings {
             length: Duration::from_secs(config.longest_clip()),
+            max_bytes: config.capture.max_memory_mb as usize * 1_000_000,
             fps: config.capture.fps,
             bits_per_second: config.capture.bitrate_mbps * 1_000_000,
             max_height: config.capture.max_height,

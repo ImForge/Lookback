@@ -51,6 +51,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Settings {
     /// The longest clip that can be saved. Longer needs more memory.
     pub length: Duration,
+    /// The most memory for video. If this runs out, clips are shorter. Sound
+    /// needs very little and does not count.
+    pub max_bytes: usize,
     pub fps: u32,
     pub bits_per_second: u32,
     /// Taller pictures are made smaller.
@@ -174,7 +177,7 @@ impl Recorder {
 
         let shared = Arc::new(Shared {
             recording: Mutex::new(Recording {
-                buffer: RingBuffer::new(settings.length),
+                buffer: RingBuffer::new(settings.length, settings.max_bytes),
                 width: 0,
                 height: 0,
                 parameter_sets: Vec::new(),
@@ -182,7 +185,7 @@ impl Recorder {
                     .iter()
                     .map(|&(_, name)| SoundTrack {
                         name,
-                        buffer: RingBuffer::new(settings.length + EXTRA_SOUND),
+                        buffer: RingBuffer::new(settings.length + EXTRA_SOUND, usize::MAX),
                     })
                     .collect(),
             }),

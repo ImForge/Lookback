@@ -1,34 +1,79 @@
-//! The settings window.
+//! The window with clips and settings.
 //!
-//! It only knows about settings and what to show. Everything that touches
-//! Windows comes in through [`Settings`], so the window can also be opened and
+//! It only knows about clips, settings and how to show them. Everything that
+//! needs Windows goes through [`System`], so the window can also be opened and
 //! tested on other systems.
 
+mod clips;
 mod keys;
 mod settings;
+mod theme;
+mod window;
+
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{IconData, Vec2, ViewportBuilder};
+use lookback_config::Config;
+use lookback_storage::Library;
 
-pub use settings::Settings;
+pub use window::Window;
 
 /// The title of the window.
-pub const TITLE: &str = "Lookback settings";
+pub const TITLE: &str = "Lookback: clips and settings";
+
+/// What the window asks of the rest of Lookback and of Windows. Errors are
+/// texts for the person.
+pub trait System {
+    /// Opens the clips folder that these settings name.
+    fn library(&self, config: &Config) -> Result<Library, String>;
+    fn save_settings(&self, config: &Config) -> Result<(), String>;
+    /// What the part of Lookback next to the clock is doing.
+    fn status(&self) -> Status;
+    /// Starts that part.
+    fn start(&self) -> Result<(), String>;
+    /// Opens a file or folder in the program that Windows uses for it.
+    fn open(&self, path: &Path) -> Result<(), String>;
+    /// Opens the folder with this file selected.
+    fn show_in_folder(&self, file: &Path) -> Result<(), String>;
+    fn move_to_recycle_bin(&self, files: &[PathBuf]) -> Result<(), String>;
+    /// Asks the person for a folder. `None` if they changed their mind.
+    fn choose_folder(&self) -> Option<PathBuf>;
+    /// Makes a small picture of a video. This is slow, so the window calls it
+    /// from a thread of its own.
+    fn thumbnailer(&self) -> fn(&Path) -> Option<Picture>;
+    /// The person's own list of games, and the folder with logs.
+    fn games_file(&self) -> PathBuf;
+    fn logs_folder(&self) -> PathBuf;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    NotRunning,
+    Waiting,
+    /// The name of the game.
+    Recording(String),
+}
+
+/// Red, green, blue and alpha for each pixel.
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
 
 /// Shows the window until the person closes it.
-///
-/// `icon` holds red, green, blue and alpha for `icon_size` x `icon_size` pixels.
-pub fn show(settings: Settings, icon: Vec<u8>, icon_size: u32) -> Result<(), String> {
+pub fn show(window: Window, icon: Picture) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(IconData {
-                rgba: icon,
-                width: icon_size,
-                height: icon_size,
+                rgba: icon.rgba,
+                width: icon.width as u32,
+                height: icon.height as u32,
             })
-            .with_inner_size(Vec2::new(520.0, 640.0))
-            .with_min_inner_size(Vec2::new(420.0, 320.0)),
-        // Windows may otherwise put the bottom, with the Save button, below the
-        // edge of the screen.
+            .with_inner_size(Vec2::new(960.0, 640.0))
+            .with_min_inner_size(Vec2::new(640.0, 400.0)),
+        // Windows may otherwise put the bottom of the window below the edge of
+        // the screen.
         centered: true,
         ..Default::default()
     };
@@ -36,8 +81,8 @@ pub fn show(settings: Settings, icon: Vec<u8>, icon_size: u32) -> Result<(), Str
         TITLE,
         options,
         Box::new(|start| {
-            settings::set_style(&start.egui_ctx);
-            Ok(Box::new(settings))
+            theme::set(&start.egui_ctx);
+            Ok(Box::new(window))
         }),
     )
     .map_err(|error| error.to_string())

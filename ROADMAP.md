@@ -10,7 +10,6 @@
 
 In this order, unless someone needs a later one badly:
 
-- A window with your clips: pictures, search, rename, delete and favorites
 - Cut the start and end off a clip without losing quality
 - Shrink a clip to a size that chat apps accept
 - Keep recording for a few seconds after the hotkey, for moments that are not over yet

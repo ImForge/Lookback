@@ -19,11 +19,13 @@ mod record;
 #[cfg(windows)]
 mod session;
 #[cfg(windows)]
-mod settings;
+mod thumbnail;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod watch;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

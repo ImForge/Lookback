@@ -1,0 +1,428 @@
+use std::time::{Duration, Instant};
+
+use eframe::{
+    App,
+    egui::{
+        Align, Button, CentralPanel, Color32, Frame, Key, Label, Layout, Margin, Panel, RichText,
+        ScrollArea, Sense, Ui, Vec2,
+    },
+};
+use lookback_config::Config;
+
+use crate::{
+    Status, System,
+    clips::Clips,
+    settings::Settings,
+    theme::{self, AMBER, FAINT, GREEN, RED},
+};
+
+/// How often to look for new clips and at what Lookback is doing.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    Clips,
+    Shortcuts,
+    Video,
+    Sound,
+    Storage,
+    General,
+}
+
+const PAGES: [(Page, &str); 6] = [
+    (Page::Clips, "Clips"),
+    (Page::Shortcuts, "Shortcuts"),
+    (Page::Video, "Video and memory"),
+    (Page::Sound, "Sound"),
+    (Page::Storage, "Storage"),
+    (Page::General, "General"),
+];
+
+/// Everything in the window.
+pub struct Window {
+    system: Box<dyn System>,
+    page: Page,
+    clips: Clips,
+    settings: Settings,
+    status: Status,
+    looked: Option<Instant>,
+    /// Something that did not work, until the person clicks it away.
+    problem: Option<String>,
+}
+
+impl Window {
+    pub fn new(config: Config, system: impl System + 'static) -> Self {
+        let mut window = Self {
+            page: Page::Clips,
+            clips: Clips::new(system.thumbnailer()),
+            settings: Settings::new(config),
+            status: system.status(),
+            looked: None,
+            problem: None,
+            system: Box::new(system),
+        };
+        window.look();
+        window
+    }
+
+    fn look(&mut self) {
+        self.looked = Some(Instant::now());
+        self.status = self.system.status();
+        self.clips
+            .load(self.system.as_ref(), self.settings.in_use());
+    }
+
+    pub(crate) fn show(&mut self, ui: &mut Ui) {
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+            self.look();
+        }
+        ui.ctx().request_repaint_after(LOOK_EVERY);
+
+        let side = Frame::new()
+            .fill(theme::SIDE)
+            .inner_margin(Margin::symmetric(12, 16));
+        Panel::left("pages")
+            .resizable(false)
+            .exact_size(200.0)
+            .frame(side)
+            .show(ui, |ui| self.side(ui));
+
+        if self.page != Page::Clips && self.settings.needs_attention() {
+            let bar = Frame::new()
+                .fill(theme::SIDE)
+                .inner_margin(Margin::symmetric(24, 12));
+            Panel::bottom("save").frame(bar).show(ui, |ui| {
+                if self.settings.save_bar(ui, self.system.as_ref()) {
+                    self.look();
+                }
+            });
+        }
+
+        let page = Frame::new()
+            .fill(theme::BACKGROUND)
+            .inner_margin(Margin::symmetric(24, 18));
+        CentralPanel::default().frame(page).show(ui, |ui| {
+            if let Some(problem) = &self.problem {
+                let text = RichText::new(format!("{problem}  (click to hide)")).color(RED);
+                if ui.add(Label::new(text).sense(Sense::click())).clicked() {
+                    self.problem = None;
+                }
+            }
+            if self.page == Page::Clips {
+                let result = self.clips.show(ui, self.system.as_ref(), &self.settings);
+                if let Err(problem) = result {
+                    self.problem = Some(problem);
+                }
+                return;
+            }
+            let title = PAGES.iter().find(|(page, _)| *page == self.page);
+            ui.heading(title.map_or("", |(_, title)| title));
+            ui.add_space(8.0);
+            ScrollArea::vertical()
+                .auto_shrink(false)
+                .id_salt(self.page as u8)
+                .show(ui, |ui| {
+                    let result = self.settings.page(
+                        ui,
+                        self.page,
+                        self.system.as_ref(),
+                        self.clips.used_bytes(),
+                    );
+                    if let Err(problem) = result {
+                        self.problem = Some(problem);
+                    }
+                });
+        });
+    }
+
+    fn side(&mut self, ui: &mut Ui) {
+        ui.label(RichText::new("Lookback").strong().size(22.0));
+        ui.add_space(12.0);
+        ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+            for (page, title) in PAGES {
+                let button = Button::selectable(self.page == page, title);
+                if ui.add(button.min_size(Vec2::new(0.0, 34.0))).clicked() {
+                    self.page = page;
+                    self.settings.stop_choosing_keys();
+                }
+            }
+        });
+
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            // The first item is at the bottom.
+            match &self.status {
+                Status::Recording(game) => {
+                    theme::note(ui, game);
+                    state(ui, "Recording", RED);
+                }
+                Status::Waiting => {
+                    theme::note(ui, "Waiting for a game");
+                    state(ui, "Ready", GREEN);
+                }
+                Status::NotRunning => {
+                    if ui.add(theme::main_button("Start Lookback")).clicked() {
+                        self.problem = self.system.start().err();
+                        self.looked = None;
+                    }
+                    ui.label(RichText::new("Nothing is recorded").small().color(FAINT));
+                    state(ui, "Not running", AMBER);
+                }
+            }
+        });
+    }
+}
+
+/// A coloured dot and a word.
+fn state(ui: &mut Ui, text: &str, colour: Color32) {
+    ui.horizontal(|ui| {
+        let (area, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+        ui.painter().circle_filled(area.center(), 5.0, colour);
+        ui.label(RichText::new(text).color(colour));
+    });
+}
+
+impl App for Window {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if ui.input(|input| input.key_pressed(Key::F5)) {
+            self.looked = None;
+        }
+        self.show(ui);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::{
+        cell::RefCell,
+        fs,
+        path::{Path, PathBuf},
+        rc::Rc,
+    };
+
+    use eframe::egui::{Key, Modifiers, Role};
+    use egui_kittest::{Harness, kittest::Queryable};
+    use lookback_storage::{Details, Library, Rules};
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::Picture;
+
+    /// Remembers what the window asked for.
+    #[derive(Clone)]
+    struct Fake {
+        folder: Rc<TempDir>,
+        asked: Rc<RefCell<Vec<String>>>,
+        saved: Rc<RefCell<Vec<Config>>>,
+        refuse: bool,
+    }
+
+    impl Fake {
+        fn ask(&self, what: &str, path: &Path) -> Result<(), String> {
+            let name = path.file_name().unwrap().to_string_lossy();
+            self.asked.borrow_mut().push(format!("{what} {name}"));
+            Ok(())
+        }
+    }
+
+    impl System for Fake {
+        fn library(&self, _: &Config) -> Result<Library, String> {
+            let rules = Rules {
+                max_bytes: 5_000_000_000,
+                overwrite_oldest: false,
+                min_free_bytes: 0,
+                warn_at_percent: 80,
+            };
+            Library::open(self.folder.path().to_owned(), rules).map_err(|e| e.to_string())
+        }
+        fn save_settings(&self, config: &Config) -> Result<(), String> {
+            if self.refuse {
+                return Err("the disk is gone".to_owned());
+            }
+            self.saved.borrow_mut().push(config.clone());
+            Ok(())
+        }
+        fn status(&self) -> Status {
+            Status::Recording("Hades".to_owned())
+        }
+        fn start(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn open(&self, path: &Path) -> Result<(), String> {
+            self.ask("open", path)
+        }
+        fn show_in_folder(&self, file: &Path) -> Result<(), String> {
+            self.ask("show", file)
+        }
+        fn move_to_recycle_bin(&self, files: &[PathBuf]) -> Result<(), String> {
+            for file in files {
+                self.ask("recycle", file)?;
+                fs::remove_file(file).unwrap();
+            }
+            Ok(())
+        }
+        fn choose_folder(&self) -> Option<PathBuf> {
+            None
+        }
+        fn thumbnailer(&self) -> fn(&Path) -> Option<Picture> {
+            |_| None
+        }
+        fn games_file(&self) -> PathBuf {
+            "games.toml".into()
+        }
+        fn logs_folder(&self) -> PathBuf {
+            "logs".into()
+        }
+    }
+
+    fn window(refuse: bool) -> (Harness<'static, Window>, Fake) {
+        let fake = Fake {
+            folder: Rc::new(tempfile::tempdir().unwrap()),
+            asked: Rc::default(),
+            saved: Rc::default(),
+            refuse,
+        };
+        let settings = tempfile::tempdir().unwrap();
+        let config = Config::load(&settings.path().join("config.toml")).unwrap();
+        let library = fake.library(&config).unwrap();
+        for (saved_at, (title, name)) in [("Hades", "boss"), ("Celeste", "jump")]
+            .into_iter()
+            .enumerate()
+        {
+            let details = Details {
+                title: title.to_owned(),
+                saved_at: saved_at as u64,
+                length_seconds: 30.0,
+                favorite: false,
+            };
+            library
+                .save(name, details, 100, |path| fs::write(path, [0; 100]))
+                .unwrap();
+        }
+        let window = Window::new(config, fake.clone());
+        let harness = Harness::builder()
+            .with_size([960.0, 900.0])
+            .build_ui_state(|ui, window: &mut Window| window.show(ui), window);
+        (harness, fake)
+    }
+
+    fn click(window: &mut Harness<'static, Window>, label: &str) {
+        window.get_by_label(label).click();
+        // The window asks to be drawn again after a while, so it never rests.
+        window.run_steps(4);
+    }
+
+    fn names(window: &Harness<'static, Window>) -> Vec<&'static str> {
+        ["boss", "jump", "victory"]
+            .into_iter()
+            .filter(|name| window.query_by_label(name).is_some())
+            .collect()
+    }
+
+    #[test]
+    fn clips_can_be_found_played_and_deleted() {
+        let (mut window, fake) = window(false);
+        window.run_steps(4);
+        assert_eq!(names(&window), ["boss", "jump"]);
+
+        window
+            .get_by_role_and_label(Role::TextInput, "Search")
+            .click();
+        window.run_steps(2);
+        window
+            .get_by_role_and_label(Role::TextInput, "Search")
+            .type_text("hades");
+        window.run_steps(4);
+        assert_eq!(names(&window), ["boss"], "it finds clips by game too");
+
+        click(&mut window, "Play boss");
+        click(&mut window, "More for boss");
+        click(&mut window, "Delete");
+        assert!(names(&window).is_empty());
+        assert_eq!(
+            *fake.asked.borrow(),
+            ["open boss.mp4", "recycle boss.mp4", "recycle boss.json"]
+        );
+    }
+
+    #[test]
+    fn clips_can_be_renamed_and_made_favorites() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Favorite boss");
+        click(&mut window, "More for boss");
+        click(&mut window, "Rename");
+        window.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::A);
+        window.run_steps(2);
+        window
+            .get_by_role_and_label(Role::TextInput, "New name")
+            .type_text("victory");
+        window.run_steps(2);
+        click(&mut window, "Save name");
+        assert_eq!(names(&window), ["jump", "victory"]);
+
+        let clips = fake.folder.path().join("Hades");
+        let details = fs::read_to_string(clips.join("victory.json")).unwrap();
+        assert!(details.contains("\"favorite\": true"), "{details}");
+    }
+
+    #[test]
+    fn a_new_length_and_new_keys_are_saved() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Shortcuts");
+        assert!(window.query_by_label("Save changes").is_none());
+        click(&mut window, "Add another length");
+        click(&mut window, "Ctrl+Shift+F10");
+        window.key_press_modifiers(Modifiers::ALT, Key::F9);
+        window.run_steps(4);
+        // Changes on several pages are saved together.
+        click(&mut window, "General");
+        click(&mut window, "Start Lookback when I sign in to Windows");
+        click(&mut window, "Save changes");
+
+        let config = fake.saved.borrow()[0].clone();
+        assert!(!config.general.start_with_windows);
+        let lengths: Vec<_> = config
+            .clip
+            .lengths
+            .iter()
+            .map(|l| (l.seconds, l.hotkey.as_str()))
+            .collect();
+        assert_eq!(lengths, [(30, "Alt+F9"), (60, "Ctrl+Shift+F11")]);
+    }
+
+    #[test]
+    fn two_lengths_cannot_share_keys() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Shortcuts");
+        click(&mut window, "Add another length");
+        click(&mut window, "Ctrl+Shift+F11");
+        window.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::F10);
+        window.run_steps(4);
+        window.get_by_label("Ctrl+Shift+F10 is used for two clip lengths");
+        click(&mut window, "Save changes");
+        assert!(fake.saved.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_preset_sets_size_speed_and_quality() {
+        let (mut window, fake) = window(false);
+        click(&mut window, "Video and memory");
+        click(&mut window, "Small files");
+        click(&mut window, "Save changes");
+        let capture = fake.saved.borrow()[0].capture.clone();
+        assert_eq!(
+            (capture.max_height, capture.fps, capture.bitrate_mbps),
+            (720, 30, 8)
+        );
+    }
+
+    #[test]
+    fn a_failed_save_is_shown_and_can_be_undone() {
+        let (mut window, _) = window(true);
+        click(&mut window, "Sound");
+        click(&mut window, "Record my microphone");
+        click(&mut window, "Save changes");
+        window.get_by_label("the disk is gone");
+        click(&mut window, "Undo");
+        assert!(window.query_by_label("Undo").is_none());
+    }
+}

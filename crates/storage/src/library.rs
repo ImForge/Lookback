@@ -33,6 +33,16 @@ pub struct Clip {
 }
 
 impl Clip {
+    /// The video and the small file that belongs to it.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let details = details_path(&self.path);
+        let mut files = vec![self.path.clone()];
+        if self.details.is_some() || details.exists() {
+            files.push(details);
+        }
+        files
+    }
+
     fn stored(&self) -> Stored {
         Stored {
             bytes: self.bytes,
@@ -103,7 +113,7 @@ impl Library {
         let free = fs4::available_space(&self.folder)?;
         let plan = decide(&self.rules, &stored, free, max_bytes)?;
 
-        let folder = self.folder.join(folder_name(&details.title));
+        let folder = self.folder.join(file_name(&details.title));
         fs::create_dir_all(&folder)?;
         let path = free_path(&folder, name);
         let unfinished = path.with_extension("mp4.part");
@@ -146,11 +156,44 @@ impl Library {
         let Some(mut clip) = newest else {
             return Ok(None);
         };
+        self.set_favorite(&mut clip, favorite)?;
+        Ok(Some(clip))
+    }
+
+    /// Marks or unmarks a clip. Videos that Lookback did not make cannot be
+    /// favorites, and do not need to be: they are never deleted.
+    pub fn set_favorite(&self, clip: &mut Clip, favorite: bool) -> Result<()> {
         if let Some(details) = &mut clip.details {
             details.favorite = favorite;
             write_details(&clip.path, details)?;
         }
-        Ok(Some(clip))
+        Ok(())
+    }
+
+    /// Gives a clip another file name, without `.mp4`. Adds a number if there
+    /// is one with that name already.
+    pub fn rename(&self, clip: &mut Clip, name: &str) -> Result<()> {
+        let name = file_name(name);
+        if clip
+            .path
+            .file_stem()
+            .is_some_and(|old| old == name.as_str())
+        {
+            return Ok(());
+        }
+        let folder = clip.path.parent().unwrap_or(&self.folder);
+        let path = free_path(folder, &name);
+        // The details go first: a clip without them counts as not ours.
+        if let Some(details) = &clip.details {
+            write_details(&path, details)?;
+        }
+        if let Err(error) = fs::rename(&clip.path, &path) {
+            let _ = fs::remove_file(details_path(&path));
+            return Err(error.into());
+        }
+        let _ = fs::remove_file(details_path(&clip.path));
+        clip.path = path;
+        Ok(())
     }
 }
 
@@ -193,8 +236,9 @@ fn delete(clip: &Clip) -> io::Result<()> {
     }
 }
 
-/// Changes a title into something Windows accepts as a folder name.
-fn folder_name(title: &str) -> String {
+/// Changes any text into something Windows accepts as a name for a file or
+/// folder.
+fn file_name(title: &str) -> String {
     let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
     let clean: String = title
         .chars()
@@ -242,7 +286,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn folder_names_are_safe() {
+    fn names_are_safe() {
         for (title, expected) in [
             ("Baldur's Gate 3", "Baldur's Gate 3"),
             ("NieR:Automata™", "NieR Automata™"),
@@ -255,7 +299,7 @@ mod tests {
             ("com1.txt", "com1.txt clips"),
             ("Control", "Control"),
         ] {
-            assert_eq!(folder_name(title), expected);
+            assert_eq!(file_name(title), expected);
         }
     }
 }

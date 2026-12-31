@@ -1,20 +1,19 @@
-use std::path::PathBuf;
+//! The pages with settings.
 
-use eframe::{
-    App,
-    egui::{
-        Button, CentralPanel, Color32, ComboBox, Context, DragValue, Frame as Container, Margin,
-        Panel, ProgressBar, RichText, ScrollArea, Slider, TextEdit, TextStyle, Ui, Vec2,
-    },
+use eframe::egui::{
+    Button, Color32, ComboBox, DragValue, ProgressBar, RichText, Slider, SliderClamping, TextEdit,
+    Ui,
 };
 use lookback_config::{Config, Length};
 
-use crate::keys::{self, Pressed};
+use crate::{
+    System,
+    keys::{self, Pressed},
+    theme::{self, AMBER, GREEN, RED, card, note},
+    window::Page,
+};
 
 const GB: f64 = 1e9;
-const RED: Color32 = Color32::from_rgb(220, 70, 60);
-const AMBER: Color32 = Color32::from_rgb(215, 145, 30);
-const GREEN: Color32 = Color32::from_rgb(50, 150, 90);
 
 /// Name, largest height, frames per second and megabits per second.
 const PRESETS: [(&str, u32, u32, u32); 3] = [
@@ -23,98 +22,84 @@ const PRESETS: [(&str, u32, u32, u32); 3] = [
     ("High quality", 1440, 60, 40),
 ];
 
-type Save = Box<dyn FnMut(&Config, bool) -> Result<(), String>>;
-
-/// The settings window and what it shows.
 pub struct Settings {
+    /// What the pages show, which may not be saved yet.
     config: Config,
-    start_with_windows: bool,
-    /// What was saved last, to know whether there is anything to save.
-    saved: (Config, bool),
-    /// Where clips go if no folder is chosen.
-    default_folder: PathBuf,
-    used_bytes: u64,
-    save: Save,
+    saved: Config,
     /// Which clip length is waiting for its new keys.
     choosing_keys: Option<usize>,
-    result: Option<Result<(), String>>,
+    /// Why saving failed.
+    error: Option<String>,
 }
 
 impl Settings {
-    /// `save` gets the new settings, and whether to start with Windows.
-    pub fn new(
-        config: Config,
-        start_with_windows: bool,
-        default_folder: PathBuf,
-        used_bytes: u64,
-        save: impl FnMut(&Config, bool) -> Result<(), String> + 'static,
-    ) -> Self {
+    pub fn new(config: Config) -> Self {
         Self {
-            saved: (config.clone(), start_with_windows),
+            saved: config.clone(),
             config,
-            start_with_windows,
-            default_folder,
-            used_bytes,
-            save: Box::new(save),
             choosing_keys: None,
-            result: None,
+            error: None,
         }
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui) {
-        Panel::bottom("save").show(ui, |ui| {
-            Container::new()
-                .inner_margin(Margin::symmetric(14, 8))
-                .show(ui, |ui| self.save_bar(ui));
-        });
-        CentralPanel::default().show(ui, |ui| {
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let margin = Margin::symmetric(14, 0);
-                Container::new()
-                    .inner_margin(margin)
-                    .show(ui, |ui| self.sections(ui));
-            });
-        });
+    /// The settings as they were last saved.
+    pub fn in_use(&self) -> &Config {
+        &self.saved
     }
 
-    fn sections(&mut self, ui: &mut Ui) {
-        heading(ui, "Clips");
-        self.lengths(ui);
-
-        heading(ui, "Storage");
-        self.storage(ui);
-
-        heading(ui, "Video");
-        self.video(ui);
-
-        heading(ui, "Sound");
-        let audio = &mut self.config.audio;
-        ui.checkbox(&mut audio.pc_sound, "Record the PC's sound");
-        ui.checkbox(&mut audio.microphone, "Record my microphone");
-        note(
-            ui,
-            "The microphone gets its own sound track, so you can mute it later.",
-        );
-
-        heading(ui, "Notifications");
-        let notifications = &mut self.config.notifications;
-        ui.checkbox(&mut notifications.show, "Show a Windows notification");
-        ui.checkbox(&mut notifications.sound, "Play a short sound");
-        note(
-            ui,
-            "Both tell you whether a clip was saved. Windows may hide notifications while you \
-             play in full screen.",
-        );
-
-        heading(ui, "Windows");
-        ui.checkbox(
-            &mut self.start_with_windows,
-            "Start Lookback when I sign in",
-        );
-        ui.add_space(12.0);
+    pub fn needs_attention(&self) -> bool {
+        self.config != self.saved
     }
 
-    fn lengths(&mut self, ui: &mut Ui) {
+    pub fn stop_choosing_keys(&mut self) {
+        self.choosing_keys = None;
+    }
+
+    /// Returns true when new settings were saved.
+    pub fn save_bar(&mut self, ui: &mut Ui, system: &dyn System) -> bool {
+        let mistake = self.config.check().err();
+        let mut saved = false;
+        ui.horizontal_wrapped(|ui| {
+            let button = theme::main_button("Save changes");
+            if ui.add_enabled(mistake.is_none(), button).clicked() {
+                self.error = system.save_settings(&self.config).err();
+                if self.error.is_none() {
+                    self.saved = self.config.clone();
+                    saved = true;
+                }
+            }
+            if ui.button("Undo").clicked() {
+                self.config = self.saved.clone();
+                self.choosing_keys = None;
+                self.error = None;
+            }
+            match mistake.as_ref().or(self.error.as_ref()) {
+                Some(problem) => ui.colored_label(RED, problem),
+                None => ui.label("You have changes that are not saved yet."),
+            };
+        });
+        saved
+    }
+
+    pub fn page(
+        &mut self,
+        ui: &mut Ui,
+        page: Page,
+        system: &dyn System,
+        used_bytes: u64,
+    ) -> Result<(), String> {
+        match page {
+            Page::Clips => {}
+            Page::Shortcuts => self.shortcuts(ui),
+            Page::Video => self.video(ui),
+            Page::Sound => self.sound(ui),
+            Page::Storage => self.storage(ui, system, used_bytes),
+            Page::General => return self.general(ui, system),
+        }
+        Ok(())
+    }
+
+    fn shortcuts(&mut self, ui: &mut Ui) {
         if let Some(chosen) = self.choosing_keys {
             match ui.input(keys::pressed) {
                 Some(Pressed::Hotkey(keys)) => {
@@ -125,7 +110,15 @@ impl Settings {
                 None => {}
             }
         }
+        card(ui, "Save a clip", |ui| self.lengths(ui));
+    }
 
+    fn lengths(&mut self, ui: &mut Ui) {
+        note(
+            ui,
+            "Each length has its own keys. They work while you play. To change them, click the \
+             keys and press new ones.",
+        );
         let lengths = &mut self.config.clip.lengths;
         let removable = lengths.len() > 1;
         let mut remove = None;
@@ -146,7 +139,7 @@ impl Settings {
                 };
                 let hint = "Click, then press the keys you want. Escape cancels.";
                 if ui
-                    .add(Button::new(text).selected(choosing))
+                    .add(Button::new(RichText::new(text).strong()).selected(choosing))
                     .on_hover_text(hint)
                     .clicked()
                 {
@@ -171,89 +164,23 @@ impl Settings {
         );
     }
 
-    fn storage(&mut self, ui: &mut Ui) {
-        let storage = &mut self.config.storage;
-        let used = self.used_bytes as f64 / GB;
-        let max = storage.max_storage_gb;
-        let part = if max > 0.0 { used / max } else { 1.0 };
-        let colour = if part >= 1.0 {
-            RED
-        } else if part * 100.0 >= f64::from(storage.warn_at_percent) {
-            AMBER
-        } else {
-            GREEN
-        };
-        // With one decimal, a small limit would look full too early.
-        let decimals = if max < 1.0 { 2 } else { 1 };
-        let text = format!("{used:.decimals$} of {max:.decimals$} GB used");
-        ui.add(
-            ProgressBar::new(part.min(1.0) as f32)
-                .fill(colour)
-                .text(RichText::new(text).color(Color32::WHITE)),
-        );
-        ui.horizontal(|ui| {
-            ui.label("Clips may use up to");
-            ui.add(
-                DragValue::new(&mut storage.max_storage_gb)
-                    .range(0.1..=100_000.0)
-                    .speed(0.1)
-                    .max_decimals(1)
-                    .suffix(" GB"),
-            );
-        });
-
-        ui.add_space(4.0);
-        ui.checkbox(
-            &mut storage.overwrite_oldest,
-            "Delete my oldest clips when storage is full",
-        );
-        note(
-            ui,
-            if storage.overwrite_oldest {
-                "Favorites, and videos that Lookback did not make, are never deleted. Deleted \
-                 clips do not go to the Recycle Bin."
-            } else {
-                "Off: when storage is full, new clips are not saved and Lookback tells you. \
-                 Nothing is ever deleted."
-            },
-        );
-
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("Folder");
-            #[cfg(windows)]
-            if ui.button("Choose...").clicked()
-                && let Some(folder) = rfd::FileDialog::new().pick_folder()
-            {
-                storage.folder = folder;
-            }
-            let mut text = storage.folder.to_string_lossy().into_owned();
-            let hint = self.default_folder.to_string_lossy();
-            let edit = TextEdit::singleline(&mut text)
-                .hint_text(hint)
-                .desired_width(f32::INFINITY);
-            if ui.add(edit).changed() {
-                storage.folder = text.trim().into();
-            }
-        });
-        note(
-            ui,
-            "Clips you already have stay where they are when you change this.",
-        );
+    fn video(&mut self, ui: &mut Ui) {
+        card(ui, "Quality", |ui| self.quality(ui));
+        card(ui, "Memory", |ui| self.memory(ui));
     }
 
-    fn video(&mut self, ui: &mut Ui) {
-        let seconds = self.config.longest_clip();
+    fn quality(&mut self, ui: &mut Ui) {
         let capture = &mut self.config.capture;
         ui.horizontal(|ui| {
             for (name, height, fps, mbps) in PRESETS {
                 let now = (capture.max_height, capture.fps, capture.bitrate_mbps);
                 let chosen = now == (height, fps, mbps);
-                if ui.selectable_label(chosen, name).clicked() {
+                if ui.add(Button::new(name).selected(chosen)).clicked() {
                     (capture.max_height, capture.fps, capture.bitrate_mbps) = (height, fps, mbps);
                 }
             }
         });
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             let label = ui.label("Largest size");
             ComboBox::from_id_salt("size")
@@ -284,51 +211,176 @@ impl Settings {
                 Slider::new(&mut capture.bitrate_mbps, 5..=100)
                     .text("megabits per second")
                     // A higher number typed into the file is kept.
-                    .clamping(eframe::egui::SliderClamping::Never),
+                    .clamping(SliderClamping::Never),
             );
         });
-        // Megabits to megabytes.
-        let size = u64::from(capture.bitrate_mbps) * seconds / 8;
-        note(
-            ui,
-            &format!(
-                "Your longest clip is about {size} MB, and Lookback keeps that much in memory \
-                 while it records."
-            ),
-        );
         ui.checkbox(&mut capture.cursor, "Show the mouse cursor in clips");
     }
 
-    fn save_bar(&mut self, ui: &mut Ui) {
-        let changed = self.config != self.saved.0 || self.start_with_windows != self.saved.1;
-        let mistake = self.config.check().err();
-        ui.horizontal_wrapped(|ui| {
-            let button = Button::new("Save");
-            if ui
-                .add_enabled(changed && mistake.is_none(), button)
-                .clicked()
-            {
-                let result = (self.save)(&self.config, self.start_with_windows);
-                if result.is_ok() {
-                    self.saved = (self.config.clone(), self.start_with_windows);
-                }
-                self.result = Some(result);
-                return;
-            }
-            match (mistake, &self.result) {
-                (Some(mistake), _) => ui.colored_label(RED, mistake),
-                (_, Some(Err(error))) => ui.colored_label(RED, error),
-                _ if changed => ui.label("Your changes are not saved yet."),
-                (_, Some(Ok(()))) => ui.label("Saved. Lookback uses them right away."),
-                _ => ui.label(""),
-            };
+    fn memory(&mut self, ui: &mut Ui) {
+        note(
+            ui,
+            "While you play, the last moments are kept in memory (RAM). Nothing is written to \
+             the disk until you save a clip.",
+        );
+        let needed = self.config.memory_needed_mb();
+        let seconds = self.config.longest_clip();
+        let capture = &mut self.config.capture;
+        ui.horizontal(|ui| {
+            ui.label("Use at most");
+            ui.add(
+                Slider::new(&mut capture.max_memory_mb, 20..=4000)
+                    .logarithmic(true)
+                    .text("MB")
+                    .clamping(SliderClamping::Never),
+            );
+        });
+        let max = u64::from(capture.max_memory_mb);
+        if needed <= max {
+            ui.colored_label(
+                GREEN,
+                format!("Your longest clip, {seconds} seconds, needs about {needed} MB. It fits."),
+            );
+        } else {
+            let fits = max * 8 / u64::from(capture.bitrate_mbps.max(1));
+            ui.colored_label(
+                AMBER,
+                format!(
+                    "Your longest clip, {seconds} seconds, needs about {needed} MB. With this \
+                     limit, clips stop at about {fits} seconds."
+                ),
+            );
+        }
+        note(
+            ui,
+            "Lookback itself needs about 50 MB more while it records.",
+        );
+    }
+
+    fn sound(&mut self, ui: &mut Ui) {
+        let audio = &mut self.config.audio;
+        card(ui, "What to record", |ui| {
+            ui.checkbox(&mut audio.pc_sound, "Record the PC's sound");
+            note(
+                ui,
+                "Everything that you hear: the game, and also music or voice chat.",
+            );
+            ui.checkbox(&mut audio.microphone, "Record my microphone");
+            note(
+                ui,
+                "It gets its own sound track, so you can mute it later in a video editor.",
+            );
         });
     }
-}
 
-impl App for Settings {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.show(ui);
+    fn storage(&mut self, ui: &mut Ui, system: &dyn System, used_bytes: u64) {
+        let storage = &mut self.config.storage;
+        card(ui, "Space for clips", |ui| {
+            let used = used_bytes as f64 / GB;
+            let max = storage.max_storage_gb;
+            let part = if max > 0.0 { used / max } else { 1.0 };
+            let colour = if part >= 1.0 {
+                RED
+            } else if part * 100.0 >= f64::from(storage.warn_at_percent) {
+                AMBER
+            } else {
+                GREEN
+            };
+            // With one decimal, a small limit would look full too early.
+            let decimals = if max < 1.0 { 2 } else { 1 };
+            let text = format!("{used:.decimals$} of {max:.decimals$} GB used");
+            ui.add(
+                ProgressBar::new(part.min(1.0) as f32)
+                    .fill(colour)
+                    .text(RichText::new(text).color(Color32::WHITE)),
+            );
+            ui.horizontal(|ui| {
+                ui.label("Clips may use up to");
+                ui.add(
+                    DragValue::new(&mut storage.max_storage_gb)
+                        .range(0.1..=100_000.0)
+                        .speed(0.1)
+                        .max_decimals(1)
+                        .suffix(" GB"),
+                );
+            });
+            ui.add_space(4.0);
+            ui.checkbox(
+                &mut storage.overwrite_oldest,
+                "Delete my oldest clips when storage is full",
+            );
+            note(
+                ui,
+                if storage.overwrite_oldest {
+                    "Favorites, and videos that Lookback did not make, are never deleted. \
+                     Deleted clips do not go to the Recycle Bin."
+                } else {
+                    "Off: when storage is full, new clips are not saved and Lookback tells you. \
+                     Nothing is ever deleted."
+                },
+            );
+        });
+        card(ui, "Folder", |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Choose...").clicked()
+                    && let Some(folder) = system.choose_folder()
+                {
+                    storage.folder = folder;
+                }
+                let mut text = storage.folder.to_string_lossy().into_owned();
+                let hint = Config::default_clips_folder().unwrap_or_default();
+                let edit = TextEdit::singleline(&mut text)
+                    .hint_text(hint.to_string_lossy())
+                    .desired_width(f32::INFINITY);
+                if ui.add(edit).changed() {
+                    storage.folder = text.trim().into();
+                }
+            });
+            note(
+                ui,
+                "Clips you already have stay where they are when you change this.",
+            );
+        });
+    }
+
+    fn general(&mut self, ui: &mut Ui, system: &dyn System) -> Result<(), String> {
+        let mut result = Ok(());
+        card(ui, "Start", |ui| {
+            ui.checkbox(
+                &mut self.config.general.start_with_windows,
+                "Start Lookback when I sign in to Windows",
+            );
+            note(
+                ui,
+                "It then waits quietly next to the clock. This window stays closed.",
+            );
+        });
+        card(ui, "When a clip is saved", |ui| {
+            let notifications = &mut self.config.notifications;
+            ui.checkbox(&mut notifications.show, "Show a Windows notification");
+            ui.checkbox(&mut notifications.sound, "Play a short sound");
+            note(
+                ui,
+                "You also get these when a clip could not be saved. Windows may hide \
+                 notifications while you play in full screen.",
+            );
+        });
+        card(ui, "Games and help", |ui| {
+            note(
+                ui,
+                "Lookback knows many games. Add yours to your own list if it is not recognised.",
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Open my list of games").clicked() {
+                    result = system.open(&system.games_file());
+                }
+                if ui.button("Open log folder").clicked() {
+                    result = system.open(&system.logs_folder());
+                }
+            });
+            note(ui, concat!("Lookback ", env!("CARGO_PKG_VERSION")));
+        });
+        result
     }
 }
 
@@ -337,22 +389,6 @@ fn size_name(height: u32) -> String {
         2160 => "4K (2160p)".to_owned(),
         height => format!("{height}p"),
     }
-}
-
-/// The sizes that egui starts with are small for reading.
-pub(crate) fn set_style(context: &Context) {
-    context.all_styles_mut(|style| {
-        for (kind, font) in &mut style.text_styles {
-            font.size = if *kind == TextStyle::Small {
-                12.5
-            } else {
-                15.0
-            };
-        }
-        style.spacing.item_spacing.y = 6.0;
-        style.spacing.button_padding = Vec2::new(8.0, 3.0);
-        style.spacing.window_margin = Margin::same(16);
-    });
 }
 
 /// Twice as long as the longest, on the first keys that are free.
@@ -368,107 +404,5 @@ fn new_length(lengths: &[Length]) -> Length {
     Length {
         seconds: (longest * 2).min(600),
         hotkey,
-    }
-}
-
-fn heading(ui: &mut Ui, text: &str) {
-    ui.add_space(12.0);
-    ui.label(RichText::new(text).strong().size(17.0));
-    ui.add_space(4.0);
-}
-
-fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).small());
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{cell::RefCell, rc::Rc};
-
-    use eframe::egui::{Key, Modifiers};
-    use egui_kittest::{Harness, kittest::Queryable};
-
-    use super::*;
-
-    type Saved = Rc<RefCell<Vec<(Config, bool)>>>;
-
-    fn window(result: Result<(), String>) -> (Harness<'static, Settings>, Saved) {
-        let folder = tempfile::tempdir().unwrap();
-        let config = Config::load(&folder.path().join("config.toml")).unwrap();
-        let saved = Saved::default();
-        let settings = Settings::new(config, false, "Videos".into(), 4_500_000_000, {
-            let saved = saved.clone();
-            move |config, start| {
-                saved.borrow_mut().push((config.clone(), start));
-                result.clone()
-            }
-        });
-        let harness = Harness::builder()
-            .with_size([520.0, 1000.0])
-            .build_ui_state(|ui, settings: &mut Settings| settings.show(ui), settings);
-        (harness, saved)
-    }
-
-    fn click(window: &mut Harness<'static, Settings>, label: &str) {
-        window.get_by_label(label).click();
-        window.run();
-    }
-
-    #[test]
-    fn a_new_length_and_new_keys_are_saved() {
-        let (mut window, saved) = window(Ok(()));
-        click(&mut window, "Save");
-        assert!(saved.borrow().is_empty(), "there was nothing to save");
-
-        click(&mut window, "Add another length");
-        click(&mut window, "Ctrl+Shift+F10");
-        window.key_press_modifiers(Modifiers::ALT, Key::F9);
-        window.run();
-        click(&mut window, "Start Lookback when I sign in");
-        click(&mut window, "Save");
-
-        let (config, start) = saved.borrow()[0].clone();
-        assert!(start);
-        let lengths: Vec<_> = config
-            .clip
-            .lengths
-            .iter()
-            .map(|l| l.hotkey.as_str())
-            .collect();
-        assert_eq!(lengths, ["Alt+F9", "Ctrl+Shift+F11"]);
-        assert_eq!(config.clip.lengths[1].seconds, 60);
-        window.get_by_label("Saved. Lookback uses them right away.");
-    }
-
-    #[test]
-    fn a_preset_sets_size_speed_and_quality() {
-        let (mut window, saved) = window(Ok(()));
-        click(&mut window, "Small files");
-        click(&mut window, "Save");
-        let capture = saved.borrow()[0].0.capture.clone();
-        assert_eq!(
-            (capture.max_height, capture.fps, capture.bitrate_mbps),
-            (720, 30, 8)
-        );
-    }
-
-    #[test]
-    fn two_lengths_cannot_share_keys() {
-        let (mut window, saved) = window(Ok(()));
-        click(&mut window, "Add another length");
-        click(&mut window, "Ctrl+Shift+F11");
-        window.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::F10);
-        window.run();
-        window.get_by_label("Ctrl+Shift+F10 is used for two clip lengths");
-        click(&mut window, "Save");
-        assert!(saved.borrow().is_empty());
-    }
-
-    #[test]
-    fn a_failed_save_is_shown() {
-        let (mut window, _) = window(Err("the disk is gone".to_owned()));
-        click(&mut window, "Record my microphone");
-        click(&mut window, "Save");
-        window.get_by_label("the disk is gone");
     }
 }
